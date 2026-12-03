@@ -147,6 +147,7 @@ def _generate(
     experiment_yaml: str,
     nets: dict[str, str],
     layouts: Iterable[str],
+    extra_files: dict[str, str] | None = None,
 ) -> Generated:
     """Run extract -> transform -> load for ``experiment_yaml`` in ``tmp_path``.
 
@@ -161,6 +162,9 @@ def _generate(
     # The HEMS asks for a 24-step forecast beyond the 24 hour run.
     _write_timeseries(data_dir / "load_profile.csv", 86400, 3600)
     _write_timeseries(data_dir / "house_data.csv", 2 * 86400, 3600)
+    for name, text in (extra_files or {}).items():
+        (data_dir / name).parent.mkdir(parents=True, exist_ok=True)
+        (data_dir / name).write_text(text)
     for layout in layouts:
         if layout.endswith(".xlsx"):
             pd.DataFrame({"bus": [0]}).to_excel(data_dir / layout, index=False)
@@ -374,6 +378,144 @@ def test_controller_is_wired_like_a_hems(
     assert generated.pubs(controller) == {f"{GRID_ID}/house_4/hems_0/control"}
     assert generated.subs(controller) == {f"{GRID_ID}/house_4/state"}
     assert not any(".house_0" in name for name in generated.federates)
+
+
+BUILDING_HEMS_YAML = """
+general:
+  name: "TestBuildingHems"
+  start_time: 0
+  end_time: 86400
+  time_step: 3600
+  use_meta_db: "json"
+  use_data_db: "postgres"
+  meta_store_path: "{meta_store}"
+federation:
+  id: "local-grid"
+  name: "Local Pandapower Grid"
+  class: "grid"
+  config:
+    layout: "layout.xlsx"
+  sub_federates:
+    - id: "building-hems_0"
+      name: "Building HEMS"
+      class: "building-hems"
+      config:
+        placement: [6]
+        strategy: {{name: band, min_w: 350, max_w: 350}}
+        iterate: {iterate}
+      sub_federates:
+        - id: "ochre-house_0"
+          name: "OCHRE house"
+          class: "ochre-house"
+          config:
+            hpxml: "ochre/house.xml"
+            schedule: "ochre/schedule.csv"
+            weather: "ochre/weather.epw"
+        - id: "battery_0"
+          name: "Home battery"
+          class: "battery"
+          config:
+            capacity: "5 kWh"
+            power: "2 kW"
+"""
+
+OCHRE_FILES = {
+    "ochre/house.xml": "<HPXML/>",
+    "ochre/schedule.csv": "occupants\n1.0\n",
+    "ochre/weather.epw": "LOCATION,Denver",
+}
+
+HEMS = f"{GRID_ID}.building-hems_6"
+HOUSE = f"{HEMS}.ochre-house_0"
+BATTERY = f"{HEMS}.battery_0"
+
+
+def _building_hems(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, iterate: str = "true"
+) -> Generated:
+    return _generate(
+        tmp_path,
+        monkeypatch,
+        BUILDING_HEMS_YAML.replace("{iterate}", iterate),
+        nets={GRID_ID: _net_json(NUM_LOADS)},
+        layouts=["layout.xlsx"],
+        extra_files=OCHRE_FILES,
+    )
+
+
+@pytest.fixture
+def building_hems(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generated:
+    return _building_hems(tmp_path, monkeypatch)
+
+
+def _stored(generated: Generated, federate: str) -> dict:
+    path = generated.meta_store / "custom_metadata" / f"{federate}.json"
+    return json.loads(path.read_text())
+
+
+def test_building_hems_and_its_devices_are_three_federates(
+    building_hems: Generated,
+) -> None:
+    for name, image in (
+        (HEMS, "building_hems"),
+        (HOUSE, "ochre_house"),
+        (BATTERY, "battery"),
+    ):
+        assert building_hems.federates[name]["image"] == image
+        assert building_hems.command(name) == (
+            f"python3 main.py --scenario {building_hems.scenario} "
+            f"--federate_name {name}"
+        )
+
+
+def test_building_hems_keys(building_hems: Generated) -> None:
+    # The HEMS asks, the devices answer; only the HEMS talks to the grid.
+    request = f"{GRID_ID}/building-hems_6/request"
+    envelope = f"{GRID_ID}/building-hems_6/ochre-house_0/envelope_state"
+    house_state = f"{GRID_ID}/building-hems_6/ochre-house_0/state"
+    battery_state = f"{GRID_ID}/building-hems_6/battery_0/state"
+
+    assert building_hems.pubs(HEMS) == _grid_keys([6], "building-hems_6") | {
+        request,
+        f"{GRID_ID}/building-hems_6/state",
+    }
+    assert building_hems.subs(HEMS) == {envelope, battery_state}
+    assert building_hems.pubs(HOUSE) == {envelope, house_state}
+    assert building_hems.subs(HOUSE) == set()
+    assert building_hems.pubs(BATTERY) == {battery_state}
+    assert building_hems.subs(BATTERY) == {request}
+    # Nothing but the HEMS publishes a load key, and nothing under it reads the grid:
+    # a dependency on it would stop the iterating federates and the waiting root grid
+    # from ever agreeing on the time.
+    assert not any("building-hems_6/ochre" in k for k in building_hems.subs(GRID_ID))
+    assert not any("battery" in key for key in building_hems.subs(GRID_ID))
+
+
+def test_building_hems_settings_are_stored_for_the_federates(
+    building_hems: Generated,
+) -> None:
+    assert _stored(building_hems, HEMS) == {
+        "strategy": {"name": "band", "min_w": 350, "max_w": 350},
+        "iterate": True,
+    }
+    assert _stored(building_hems, BATTERY) == {
+        "capacity_kwh": 5.0,
+        "max_power_kw": 2.0,
+        "iterate": True,
+    }
+    assert _stored(building_hems, HOUSE)["iterate"] is True
+
+
+def test_iterate_false_reaches_all_three_federates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lag = _building_hems(tmp_path, monkeypatch, iterate="false")
+
+    assert [_stored(lag, name)["iterate"] for name in (HEMS, HOUSE, BATTERY)] == [
+        False,
+        False,
+        False,
+    ]
 
 
 def test_grid_keys(generated: Generated) -> None:

@@ -10,6 +10,11 @@ RUN mkdir -p /config /data /app/generated
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# The equivalent-cube generator for an ochre-house given as `rc:` lives with the OCHRE
+# federate, where its constants are measured against OCHRE. It comes in through the
+# `ochre_house` build context (docker-compose.preflight.yaml, test.sh) and is stdlib only.
+COPY --from=ochre_house rc_cube.py rc_cube_template.xml ./
+
 # Copy all files from build context (respects .dockerignore)
 COPY . .
 
@@ -28,6 +33,6 @@ ENTRYPOINT ["python", "main.py"]
 
 # --- Usage ---
 # To run tests during build:
-# docker build --target test -t composegen-test .
+# docker build --build-context ochre_house=../federates/ochre_house --target test -t composegen-test .
 # To build production image:
-# docker build --target final -t composegen-prod .
+# docker build --build-context ochre_house=../federates/ochre_house --target final -t composegen-prod .

@@ -14,7 +14,12 @@ repos:
         # once more than one test file imports it - unrelated to whether any
         # individual file type-checks cleanly. These files are already
         # verified by pytest inside each component's Docker `test` stage.
-        exclude: '(\.ipynb$|(^|/)test_main\.py$)'
+        # One more file is excluded, by its full path: federates/building_hems/test_federate.py.
+        # No other federate test is. It imports its own sibling `main`, and mypy resolves
+        # that name to federates/grid-pypsa/main.py. The hyphen makes that path an invalid
+        # module name, so mypy falls back to plain `main` for that one file. Delete the
+        # third alternative in the pattern once the directory is renamed to grid_pypsa.
+        exclude: '(\.ipynb$|(^|/)test_main\.py$|^federates/building_hems/test_federate\.py$)'
 
   - repo: https://github.com/charliermarsh/ruff-pre-commit
     rev: v0.12.5

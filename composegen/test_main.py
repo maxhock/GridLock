@@ -11,6 +11,7 @@ from treelib import Tree
 from extract import add_to_tree, extract, validate_location_queries
 from grid_files import expand_filename_placements
 from transform import (
+    battery_settings_from_node,
     process_general_config,
     validate_timeseries_coverage,
     validate_tree,
@@ -21,6 +22,7 @@ from load import (
     _grid_command,
     _grid_waits_for_current_time,
     _resolve_load_placement,
+    _read_ochre_house_inputs,
     _resolve_placement,
     create_timeseries_tables,
     map_params_to_class,
@@ -178,6 +180,349 @@ def test_validate_tree_load_with_csv_is_valid() -> None:
 def test_validate_tree_house_requires_model_and_exogenous_data() -> None:
     with pytest.raises(ValueError):
         validate_tree(_tree_with_root({"class": "house"}))
+
+
+_OCHRE_EPW_CONFIG = {
+    "class": "ochre-house",
+    "hpxml": "ochre/house.xml",
+    "schedule": "ochre/schedule.csv",
+    "weather": "ochre/weather.epw",
+}
+_OCHRE_CSV_CONFIG = {
+    **_OCHRE_EPW_CONFIG,
+    "weather": "sample_data.csv",
+    "latitude": 48.14,
+    "longitude": 11.58,
+    "timezone": 1,
+}
+
+
+def test_validate_tree_ochre_house_with_epw_weather_is_valid() -> None:
+    validate_tree(_tree_with_root(_OCHRE_EPW_CONFIG))
+
+
+def test_validate_tree_ochre_house_with_csv_weather_and_location_is_valid() -> None:
+    validate_tree(_tree_with_root(_OCHRE_CSV_CONFIG))
+
+
+@pytest.mark.parametrize("missing", ["hpxml", "schedule", "weather"])
+def test_validate_tree_ochre_house_requires_each_input_file(missing: str) -> None:
+    config = {k: v for k, v in _OCHRE_EPW_CONFIG.items() if k != missing}
+
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_tree_with_root(config))
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("hpxml", "house.csv"), ("schedule", "schedule.xml"), ("weather", "weather.txt")],
+)
+def test_validate_tree_ochre_house_rejects_wrong_file_type(
+    field: str, value: str
+) -> None:
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_tree_with_root({**_OCHRE_EPW_CONFIG, field: value}))
+
+
+@pytest.mark.parametrize("missing", ["latitude", "longitude", "timezone"])
+def test_validate_tree_ochre_house_csv_weather_requires_location(
+    missing: str,
+) -> None:
+    config = {k: v for k, v in _OCHRE_CSV_CONFIG.items() if k != missing}
+
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_tree_with_root(config))
+
+
+def test_validate_tree_ochre_house_accepts_a_pv_capacity() -> None:
+    validate_tree(_tree_with_root({**_OCHRE_EPW_CONFIG, "pv_capacity_kw": 4}))
+
+
+def test_validate_tree_ochre_house_pv_on_csv_weather_requires_altitude() -> None:
+    config = {**_OCHRE_CSV_CONFIG, "pv_capacity_kw": 4}
+
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_tree_with_root(config))
+
+    validate_tree(_tree_with_root({**config, "altitude": 520}))
+
+
+@pytest.mark.parametrize("value", [0, -2.5, "4", True])
+def test_validate_tree_ochre_house_rejects_a_bad_pv_capacity(value: object) -> None:
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_tree_with_root({**_OCHRE_EPW_CONFIG, "pv_capacity_kw": value}))
+
+
+_RC = {"resistance_k_per_w": 0.005, "capacitance_j_per_k": 3e7, "volume_m3": 400}
+_OCHRE_RC_CONFIG = {
+    "class": "ochre-house",
+    "rc": _RC,
+    "schedule": "ochre/schedule.csv",
+    "weather": "ochre/weather.epw",
+}
+
+
+def test_validate_tree_ochre_house_with_rc_instead_of_hpxml_is_valid() -> None:
+    validate_tree(_tree_with_root(_OCHRE_RC_CONFIG))
+
+
+def test_validate_tree_ochre_house_rc_takes_a_heat_pump_size_and_a_setpoint() -> None:
+    rc = {**_RC, "heating_capacity_w": 8000, "setpoint_c": 21}
+
+    validate_tree(_tree_with_root({**_OCHRE_RC_CONFIG, "rc": rc}))
+
+
+@pytest.mark.parametrize("hpxml", ["ochre/house.xml", "", None])
+def test_validate_tree_ochre_house_refuses_hpxml_and_rc_together(hpxml) -> None:
+    config = {**_OCHRE_RC_CONFIG, "hpxml": hpxml}
+
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_tree_with_root(config))
+
+
+@pytest.mark.parametrize(
+    "missing", ["resistance_k_per_w", "capacitance_j_per_k", "volume_m3"]
+)
+def test_validate_tree_ochre_house_rc_needs_every_number(missing: str) -> None:
+    rc = {k: v for k, v in _RC.items() if k != missing}
+
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_tree_with_root({**_OCHRE_RC_CONFIG, "rc": rc}))
+
+
+@pytest.mark.parametrize(
+    "rc",
+    [
+        {**_RC, "resistance_k_per_w": 0},
+        {**_RC, "volume_m3": -5},
+        {**_RC, "capacitance_j_per_k": "3e7"},
+        {**_RC, "heating_capacity_w": True},
+        {**_RC, "volume_m3": float("inf")},
+        {**_RC, "setpoint_c": float("nan")},
+        {**_RC, "resistence_k_per_w": 0.005},  # a typo is an unknown key, not ignored
+        "0.005",
+    ],
+)
+def test_validate_tree_ochre_house_rejects_a_bad_rc(rc: object) -> None:
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_tree_with_root({**_OCHRE_RC_CONFIG, "rc": rc}))
+
+
+def test_validate_tree_ochre_house_rc_says_how_to_write_a_number_yaml_reads_as_text(
+    capsys,
+) -> None:
+    rc = {**_RC, "capacitance_j_per_k": "3e7"}  # what YAML gives for 3e7
+
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_tree_with_root({**_OCHRE_RC_CONFIG, "rc": rc}))
+
+    assert "write 30000000" in capsys.readouterr().out
+
+
+def test_validate_tree_ochre_house_refuses_an_rc_house_too_light_to_build(
+    capsys,
+) -> None:
+    rc = {**_RC, "capacitance_j_per_k": 2e6}  # less than its own walls hold
+
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_tree_with_root({**_OCHRE_RC_CONFIG, "rc": rc}))
+
+    assert "cannot build its rc house" in capsys.readouterr().out
+
+
+_BATTERY = {
+    "class": "battery",
+    "capacity": "5 kWh",
+    "power": "2 kW",
+}
+
+
+_BAND = {"name": "band", "min_w": 350, "max_w": 350}
+
+
+def _building_hems(*children: dict, **config: object) -> Tree:
+    """A building-hems root with the given device sub-federates under it."""
+    tree = _tree_with_root({"class": "building-hems", "strategy": _BAND, **config})
+    for index, child in enumerate(children):
+        tree.create_node(
+            tag=child["class"],
+            identifier=f"root.{child['class']}_{index}",
+            parent="root",
+            data=child,
+        )
+    return tree
+
+
+_OCHRE_HOUSE = {"class": "ochre-house", **_OCHRE_EPW_CONFIG}
+
+
+def test_validate_tree_building_hems_accepts_a_house_and_a_battery() -> None:
+    validate_tree(_building_hems(_OCHRE_HOUSE, _BATTERY))
+
+
+@pytest.mark.parametrize("iterate", [True, False])
+def test_validate_tree_building_hems_accepts_either_mode(iterate: bool) -> None:
+    validate_tree(_building_hems(_OCHRE_HOUSE, _BATTERY, iterate=iterate))
+
+
+@pytest.mark.parametrize(
+    "children",
+    [
+        [_OCHRE_HOUSE],
+        [_BATTERY],
+        [_OCHRE_HOUSE, _BATTERY, _BATTERY],
+        [_OCHRE_HOUSE, _OCHRE_HOUSE, _BATTERY],
+        [
+            _OCHRE_HOUSE,
+            _BATTERY,
+            {"class": "pv", "max_production": 1, "capacity": "1 kW"},
+        ],
+    ],
+)
+def test_validate_tree_building_hems_needs_exactly_a_house_and_a_battery(
+    children: list[dict],
+) -> None:
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_building_hems(*children))
+
+
+@pytest.mark.parametrize(
+    "strategy",
+    [
+        None,
+        {},
+        {"name": "mpc"},
+        {"name": "band", "min_w": 350},
+        {"name": "band", "min_w": "350", "max_w": 350},
+        {"name": "band", "min_w": 400, "max_w": 300},
+        {"name": "band", "min_w": 300, "max_w": 400, "target": 350},
+    ],
+)
+def test_validate_tree_building_hems_refuses_a_bad_strategy(strategy: object) -> None:
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_building_hems(_OCHRE_HOUSE, _BATTERY, strategy=strategy))
+
+
+@pytest.mark.parametrize("iterate", ["yes", 1, None])
+def test_validate_tree_building_hems_iterate_must_be_a_bool(iterate: object) -> None:
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_building_hems(_OCHRE_HOUSE, _BATTERY, iterate=iterate))
+
+
+def test_validate_tree_battery_under_an_ochre_house_points_to_the_hems(capsys) -> None:
+    tree = _tree_with_root({"class": "ochre-house", **_OCHRE_EPW_CONFIG})
+    tree.create_node(tag="b", identifier="root.b", parent="root", data=_BATTERY)
+
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(tree)
+
+    assert "building-hems" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("capacity", "5 kg"), ("capacity", "lots"), ("power", "0 kW"), ("power", 2)],
+)
+def test_validate_tree_battery_rejects_an_unreadable_quantity(
+    field: str, value: object
+) -> None:
+    with pytest.raises(ValueError, match="validation failed"):
+        validate_tree(_tree_with_root({**_BATTERY, field: value}))
+
+
+@pytest.mark.parametrize(
+    "capacity, power, kwh, kw",
+    [
+        ("5 kWh", "2 kW", 5.0, 2.0),
+        ("5kWh", "2.5kW", 5.0, 2.5),
+        ("800 Wh", "800 W", 0.8, 0.8),
+        ("0.01 MWh", "0.002 MW", 10.0, 2.0),
+    ],
+)
+def test_battery_settings_from_node_converts_units(
+    capacity: str, power: str, kwh: float, kw: float
+) -> None:
+    assert battery_settings_from_node({"capacity": capacity, "power": power}) == {
+        "capacity_kwh": pytest.approx(kwh),
+        "max_power_kw": pytest.approx(kw),
+    }
+
+
+def _write_ochre_inputs(root, weather_name: str, weather_text: str) -> None:
+    (root / "ochre").mkdir()
+    (root / "ochre" / "house.xml").write_text("<HPXML/>")
+    (root / "ochre" / "schedule.csv").write_text("occupants\n1.0\n")
+    (root / weather_name).write_text(weather_text)
+
+
+def test_read_ochre_house_inputs_reads_the_three_files(tmp_path) -> None:
+    _write_ochre_inputs(tmp_path, "ochre/weather.epw", "LOCATION,Denver")
+
+    document = _read_ochre_house_inputs(_OCHRE_EPW_CONFIG, "ochre-house_6", tmp_path)
+
+    assert document["hpxml_xml"] == "<HPXML/>"
+    assert document["schedule_csv"] == "occupants\n1.0\n"
+    assert document["weather_text"] == "LOCATION,Denver"
+    assert document["weather_file"] == "ochre/weather.epw"
+    assert "weather_location" not in document
+
+
+def test_read_ochre_house_inputs_stores_the_pv_capacity_only_when_set(
+    tmp_path,
+) -> None:
+    _write_ochre_inputs(tmp_path, "ochre/weather.epw", "LOCATION,Denver")
+
+    plain = _read_ochre_house_inputs(_OCHRE_EPW_CONFIG, "plain", tmp_path)
+    solar = _read_ochre_house_inputs(
+        {**_OCHRE_EPW_CONFIG, "pv_capacity_kw": 4}, "solar", tmp_path
+    )
+
+    assert "pv_capacity_kw" not in plain
+    assert solar["pv_capacity_kw"] == 4.0
+
+
+def test_read_ochre_house_inputs_stores_the_location_beside_csv_weather(
+    tmp_path,
+) -> None:
+    _write_ochre_inputs(tmp_path, "sample_data.csv", "timestamp\n")
+
+    document = _read_ochre_house_inputs(_OCHRE_CSV_CONFIG, "ochre-house_6", tmp_path)
+
+    assert document["weather_location"] == {
+        "latitude": 48.14,
+        "longitude": 11.58,
+        "timezone": 1.0,
+    }
+
+
+def test_read_ochre_house_inputs_names_the_missing_file(tmp_path) -> None:
+    _write_ochre_inputs(tmp_path, "ochre/weather.epw", "x")
+    (tmp_path / "ochre" / "house.xml").unlink()
+
+    with pytest.raises(FileNotFoundError, match="hpxml"):
+        _read_ochre_house_inputs(_OCHRE_EPW_CONFIG, "ochre-house_6", tmp_path)
+
+
+def test_read_ochre_house_inputs_builds_the_hpxml_from_rc(tmp_path) -> None:
+    (tmp_path / "ochre").mkdir()
+    (tmp_path / "ochre" / "schedule.csv").write_text("occupants\n1.0\n")
+    (tmp_path / "ochre" / "weather.epw").write_text("LOCATION,Denver")
+
+    document = _read_ochre_house_inputs(_OCHRE_RC_CONFIG, "ochre-house_6", tmp_path)
+
+    assert "<HPXML" in document["hpxml_xml"]
+    zone = document["dwelling_args"]["Envelope"]["zones"]["Indoor"]
+    assert zone["Thermal Mass Multiplier"] > 0
+    assert document["schedule_csv"] == "occupants\n1.0\n"
+    assert "0.005" in document["source_files"]["hpxml"]  # the R it was built from
+
+
+def test_read_ochre_house_inputs_from_files_has_no_dwelling_args(tmp_path) -> None:
+    _write_ochre_inputs(tmp_path, "ochre/weather.epw", "LOCATION,Denver")
+
+    document = _read_ochre_house_inputs(_OCHRE_EPW_CONFIG, "ochre-house_6", tmp_path)
+
+    assert "dwelling_args" not in document
 
 
 def test_validate_tree_house_with_required_fields_is_valid() -> None:
@@ -738,6 +1083,12 @@ def test_expand_child_instances_splits_house_per_load_index() -> None:
     assert result == [("house_4", [4]), ("house_6", [6])]
 
 
+def test_expand_child_instances_splits_ochre_house_per_load_index() -> None:
+    result = _expand_child_instances("ochre-house_0", "ochre-house", [4, 6])
+
+    assert result == [("ochre-house_4", [4]), ("ochre-house_6", [6])]
+
+
 def test_expand_child_instances_house_requires_load_indices() -> None:
     with pytest.raises(ValueError, match="no pandapower load index"):
         _expand_child_instances("house_0", "house", [])
@@ -758,10 +1109,12 @@ def test_expand_child_instances_house_requires_load_indices_none() -> None:
     [
         ("grid", "grid"),
         ("house", "house"),
+        ("ochre-house", "ochre_house"),
+        ("building-hems", "building_hems"),
         ("load", "house_player"),
         ("house_player", "house_player"),
         ("pv", "house"),
-        ("battery", "house"),
+        ("battery", "battery"),
         ("hems", "controller"),
         ("controller", "controller"),
         ("recorder", "recorder"),
@@ -888,6 +1241,20 @@ def test_service_uses_repo_root_context_for_house_and_controller() -> None:
 
     assert "      context: ..\n" in svc
     assert "      dockerfile: federates/house/Dockerfile\n" in svc
+
+
+@pytest.mark.parametrize("image", ["battery", "ochre_house"])
+def test_service_gives_device_images_the_hems_build_context(image: str) -> None:
+    svc = _service("device", image, ["", "python3 main.py"], 3)
+
+    assert (
+        "      additional_contexts:\n        hems: ../federates/building_hems\n" in svc
+    )
+
+
+def test_service_gives_other_images_no_additional_context() -> None:
+    assert "additional_contexts" not in _service("g", "grid", ["", "x"], 3)
+    assert "additional_contexts" not in _service("h", "building_hems", ["", "x"], 3)
 
 
 def test_service_omits_environment_block_when_params_empty() -> None:

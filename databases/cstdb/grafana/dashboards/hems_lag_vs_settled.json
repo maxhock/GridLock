@@ -1,0 +1,669 @@
+{
+  "title": "HEMS: lag vs settled",
+  "uid": "hems-lag-vs-settled",
+  "tags": [
+    "gridlock",
+    "hems"
+  ],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "",
+  "description": "The same building HEMS in two runs: settled inside each step (run A, `iterate: true`) and one step of lag (run B, `iterate: false`). Run config/experiment-ochre-hems.yml and config/experiment-ochre-hems-lag.yml once each; both land in the OchreHemsAnalysis schema and the runs are picked by their mode, newest first. Time axis is simulation time.",
+  "time": {
+    "from": "1970-01-01T00:00:00.000Z",
+    "to": "1970-01-02T00:00:00.000Z"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "experiment",
+        "label": "Experiment",
+        "type": "query",
+        "datasource": "copper",
+        "refresh": 1,
+        "sort": 0,
+        "query": "SELECT table_schema FROM information_schema.tables WHERE table_name = 'hdt_string' AND table_schema LIKE '%Analysis' ORDER BY (table_schema ILIKE 'ochrehems%') DESC, table_schema",
+        "definition": "SELECT table_schema FROM information_schema.tables WHERE table_name = 'hdt_string' AND table_schema LIKE '%Analysis' ORDER BY (table_schema ILIKE 'ochrehems%') DESC, table_schema",
+        "includeAll": false,
+        "multi": false,
+        "current": {}
+      },
+      {
+        "name": "runA",
+        "label": "Run A (iterate)",
+        "type": "query",
+        "datasource": "copper",
+        "refresh": 1,
+        "sort": 0,
+        "query": "SELECT scenario FROM \"$experiment\".hdt_string WHERE data_name ~ 'building-hems_[0-9]+/state$' AND data_value::jsonb#>>'{hems,mode}'='iterate' GROUP BY scenario ORDER BY max(created_at) DESC",
+        "definition": "SELECT scenario FROM \"$experiment\".hdt_string WHERE data_name ~ 'building-hems_[0-9]+/state$' AND data_value::jsonb#>>'{hems,mode}'='iterate' GROUP BY scenario ORDER BY max(created_at) DESC",
+        "includeAll": false,
+        "multi": false,
+        "current": {}
+      },
+      {
+        "name": "runB",
+        "label": "Run B (lag)",
+        "type": "query",
+        "datasource": "copper",
+        "refresh": 1,
+        "sort": 0,
+        "query": "SELECT scenario FROM \"$experiment\".hdt_string WHERE data_name ~ 'building-hems_[0-9]+/state$' AND data_value::jsonb#>>'{hems,mode}'='lag' GROUP BY scenario ORDER BY max(created_at) DESC",
+        "definition": "SELECT scenario FROM \"$experiment\".hdt_string WHERE data_name ~ 'building-hems_[0-9]+/state$' AND data_value::jsonb#>>'{hems,mode}'='lag' GROUP BY scenario ORDER BY max(created_at) DESC",
+        "includeAll": false,
+        "multi": false,
+        "current": {}
+      },
+      {
+        "name": "target",
+        "label": "Target (W)",
+        "type": "custom",
+        "query": "350",
+        "current": {
+          "text": "350",
+          "value": "350"
+        },
+        "options": [
+          {
+            "text": "350",
+            "value": "350",
+            "selected": true
+          }
+        ]
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "trend",
+      "title": "Power at the meter",
+      "description": "What the HEMS told the grid: house plus battery. The target is the band the HEMS holds; the gap between the two runs is the lag.",
+      "datasource": "copper",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": "copper",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT sim_time/3600.0 AS hours, (data_value::jsonb#>>'{loads_w,grid_total}')::float AS \"run A: settled in the step\" FROM \"$experiment\".hdt_string WHERE scenario='$runA' AND data_name ~ 'building-hems_[0-9]+/state$' ORDER BY sim_time"
+        },
+        {
+          "refId": "B",
+          "datasource": "copper",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT sim_time/3600.0 AS hours, (data_value::jsonb#>>'{loads_w,grid_total}')::float AS \"run B: one step lag\" FROM \"$experiment\".hdt_string WHERE scenario='$runB' AND data_name ~ 'building-hems_[0-9]+/state$' ORDER BY sim_time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run A: settled in the step"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run B: one step lag"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hours"
+            },
+            "properties": [
+              {
+                "id": "custom.axisLabel",
+                "value": "simulation time [h]"
+              },
+              {
+                "id": "unit",
+                "value": null
+              },
+              {
+                "id": "min",
+                "value": null
+              },
+              {
+                "id": "max",
+                "value": null
+              },
+              {
+                "id": "decimals",
+                "value": null
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xField": "hours"
+      },
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "hours",
+            "mode": "outer"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "trend",
+      "title": "Battery power",
+      "description": "Positive charges the battery. With lag it acts on the load of the step before.",
+      "datasource": "copper",
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": "copper",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT sim_time/3600.0 AS hours, (data_value::jsonb#>>'{loads_w,battery}')::float AS \"run A: settled in the step\" FROM \"$experiment\".hdt_string WHERE scenario='$runA' AND data_name ~ 'building-hems_[0-9]+/state$' ORDER BY sim_time"
+        },
+        {
+          "refId": "B",
+          "datasource": "copper",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT sim_time/3600.0 AS hours, (data_value::jsonb#>>'{loads_w,battery}')::float AS \"run B: one step lag\" FROM \"$experiment\".hdt_string WHERE scenario='$runB' AND data_name ~ 'building-hems_[0-9]+/state$' ORDER BY sim_time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run A: settled in the step"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run B: one step lag"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hours"
+            },
+            "properties": [
+              {
+                "id": "custom.axisLabel",
+                "value": "simulation time [h]"
+              },
+              {
+                "id": "unit",
+                "value": null
+              },
+              {
+                "id": "min",
+                "value": null
+              },
+              {
+                "id": "max",
+                "value": null
+              },
+              {
+                "id": "decimals",
+                "value": null
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xField": "hours"
+      },
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "hours",
+            "mode": "outer"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "trend",
+      "title": "Battery state of charge",
+      "description": "",
+      "datasource": "copper",
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": "copper",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT sim_time/3600.0 AS hours, (data_value::jsonb#>>'{battery,soc}')::float*100 AS \"run A: settled in the step\" FROM \"$experiment\".hdt_string WHERE scenario='$runA' AND data_name ~ 'building-hems_[0-9]+/state$' ORDER BY sim_time"
+        },
+        {
+          "refId": "B",
+          "datasource": "copper",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT sim_time/3600.0 AS hours, (data_value::jsonb#>>'{battery,soc}')::float*100 AS \"run B: one step lag\" FROM \"$experiment\".hdt_string WHERE scenario='$runB' AND data_name ~ 'building-hems_[0-9]+/state$' ORDER BY sim_time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "min": 0,
+          "max": 100
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run A: settled in the step"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run B: one step lag"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hours"
+            },
+            "properties": [
+              {
+                "id": "custom.axisLabel",
+                "value": "simulation time [h]"
+              },
+              {
+                "id": "unit",
+                "value": null
+              },
+              {
+                "id": "min",
+                "value": null
+              },
+              {
+                "id": "max",
+                "value": null
+              },
+              {
+                "id": "decimals",
+                "value": null
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xField": "hours"
+      },
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "hours",
+            "mode": "outer"
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "trend",
+      "title": "Rounds per step",
+      "description": "Iterations the HEMS needed to settle with its devices. A lag run always has one.",
+      "datasource": "copper",
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": "copper",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT sim_time/3600.0 AS hours, (data_value::jsonb#>>'{hems,rounds}')::int AS \"run A: settled in the step\" FROM \"$experiment\".hdt_string WHERE scenario='$runA' AND data_name ~ 'building-hems_[0-9]+/state$' ORDER BY sim_time"
+        },
+        {
+          "refId": "B",
+          "datasource": "copper",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT sim_time/3600.0 AS hours, (data_value::jsonb#>>'{hems,rounds}')::int AS \"run B: one step lag\" FROM \"$experiment\".hdt_string WHERE scenario='$runB' AND data_name ~ 'building-hems_[0-9]+/state$' ORDER BY sim_time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run A: settled in the step"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run B: one step lag"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hours"
+            },
+            "properties": [
+              {
+                "id": "custom.axisLabel",
+                "value": "simulation time [h]"
+              },
+              {
+                "id": "unit",
+                "value": null
+              },
+              {
+                "id": "min",
+                "value": null
+              },
+              {
+                "id": "max",
+                "value": null
+              },
+              {
+                "id": "decimals",
+                "value": null
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "xField": "hours"
+      },
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "hours",
+            "mode": "outer"
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Mean deviation from target, run A",
+      "description": "Mean absolute distance of the meter power from the target, over the run.",
+      "datasource": "copper",
+      "gridPos": {
+        "x": 12,
+        "y": 17,
+        "w": 6,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": "copper",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT avg(abs((data_value::jsonb#>>'{loads_w,grid_total}')::float-$target)) AS w FROM \"$experiment\".hdt_string WHERE scenario='$runA' AND data_name ~ 'building-hems_[0-9]+/state$'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Mean deviation from target, run B",
+      "description": "Mean absolute distance of the meter power from the target, over the run.",
+      "datasource": "copper",
+      "gridPos": {
+        "x": 18,
+        "y": 17,
+        "w": 6,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": "copper",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT avg(abs((data_value::jsonb#>>'{loads_w,grid_total}')::float-$target)) AS w FROM \"$experiment\".hdt_string WHERE scenario='$runB' AND data_name ~ 'building-hems_[0-9]+/state$'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    }
+  ]
+}

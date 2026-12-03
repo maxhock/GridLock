@@ -21,6 +21,8 @@ BROKER_SERVICE = "helics"
 # Federates of these images that share a parent share a container (see
 # _service_groups); every other image still gets one container per federate.
 GROUPED_IMAGES = ("grid", "house_player")
+# Images that copy files from federates/building_hems through the `hems` build context.
+HEMS_CONTEXT_IMAGES = ("battery", "ochre_house")
 # Where a federate's own arguments start in the command composegen gives it.
 _FEDERATE_ARG = " --federate_name "
 
@@ -58,6 +60,10 @@ def _service(
         else:
             _svc += "      context: ../federates/" + image + "\n"
             _svc += "      dockerfile: Dockerfile\n"
+            if image in HEMS_CONTEXT_IMAGES:
+                # The contract and iterating.py live once, in federates/building_hems.
+                _svc += "      additional_contexts:\n"
+                _svc += "        hems: ../federates/building_hems\n"
     else:
         # The service that carries the build section builds the image; this
         # one only runs it. Without "never", a missing local image would send

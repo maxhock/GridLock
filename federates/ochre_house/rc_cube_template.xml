@@ -1,0 +1,208 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!--
+  Template of rc_cube.py: the minimal OCHRE house (see data/input/ochre/minimal-cube.xml)
+  with the numbers rc_cube.py overwrites: surface areas, R-values, volume, air leakage and
+  heat pump size. The floor is a raised floor over outdoor air, like the other five faces. US units throughout, as OCHRE's HPXML parser expects.
+-->
+<HPXML xmlns="http://hpxmlonline.com/2019/10" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://hpxmlonline.com/2019/10" schemaVersion="4.0">
+  <Building>
+    <BuildingDetails>
+      <BuildingSummary>
+        <Site>
+          <FuelTypesAvailable>
+            <Fuel>electricity</Fuel>
+          </FuelTypesAvailable>
+        </Site>
+        <BuildingOccupancy>
+          <NumberofResidents>2.0</NumberofResidents>
+        </BuildingOccupancy>
+        <BuildingConstruction>
+          <ResidentialFacilityType>single-family detached</ResidentialFacilityType>
+          <NumberofConditionedFloors>1.0</NumberofConditionedFloors>
+          <NumberofBedrooms>2</NumberofBedrooms>
+          <ConditionedFloorArea>387.5</ConditionedFloorArea>
+          <ConditionedBuildingVolume>7628.0</ConditionedBuildingVolume>
+        </BuildingConstruction>
+      </BuildingSummary>
+      <ClimateandRiskZones>
+        <ClimateZoneIECC>
+          <ClimateZone>5B</ClimateZone>
+        </ClimateZoneIECC>
+        <WeatherStation>
+          <Name>placeholder</Name>
+          <extension>
+            <EPWFilePath>placeholder.epw</EPWFilePath>
+          </extension>
+        </WeatherStation>
+      </ClimateandRiskZones>
+      <Enclosure>
+        <AirInfiltration>
+          <AirInfiltrationMeasurement>
+            <HousePressure>50.0</HousePressure>
+            <BuildingAirLeakage>
+              <UnitofMeasure>ACH</UnitofMeasure>
+              <AirLeakage>4.0</AirLeakage>
+            </BuildingAirLeakage>
+            <InfiltrationHeight dataSource="software">19.685</InfiltrationHeight>
+          </AirInfiltrationMeasurement>
+          <extension>
+            <HasFlueOrChimneyInConditionedSpace dataSource="software">false</HasFlueOrChimneyInConditionedSpace>
+          </extension>
+        </AirInfiltration>
+        <Roofs>
+          <Roof>
+            <Area>387.5</Area>
+            <SolarAbsorptance>0.7</SolarAbsorptance>
+            <Emittance>0.92</Emittance>
+            <Pitch>0.0</Pitch>
+            <Insulation>
+              <AssemblyEffectiveRValue>28.0</AssemblyEffectiveRValue>
+            </Insulation>
+          </Roof>
+        </Roofs>
+        <Walls>
+          <Wall>
+            <SystemIdentifier id="Wall1" />
+            <WallType>
+              <WoodStud />
+            </WallType>
+            <Area>387.5</Area>
+            <Siding>wood siding</Siding>
+            <SolarAbsorptance>0.7</SolarAbsorptance>
+            <Emittance>0.92</Emittance>
+            <InteriorFinish>
+              <Type>gypsum board</Type>
+            </InteriorFinish>
+            <Insulation>
+              <AssemblyEffectiveRValue>16.0</AssemblyEffectiveRValue>
+            </Insulation>
+          </Wall>
+          <Wall>
+            <SystemIdentifier id="Wall2" />
+            <WallType>
+              <WoodStud />
+            </WallType>
+            <Area>387.5</Area>
+            <Siding>wood siding</Siding>
+            <SolarAbsorptance>0.7</SolarAbsorptance>
+            <Emittance>0.92</Emittance>
+            <InteriorFinish>
+              <Type>gypsum board</Type>
+            </InteriorFinish>
+            <Insulation>
+              <AssemblyEffectiveRValue>16.0</AssemblyEffectiveRValue>
+            </Insulation>
+          </Wall>
+          <Wall>
+            <SystemIdentifier id="Wall3" />
+            <WallType>
+              <WoodStud />
+            </WallType>
+            <Area>387.5</Area>
+            <Siding>wood siding</Siding>
+            <SolarAbsorptance>0.7</SolarAbsorptance>
+            <Emittance>0.92</Emittance>
+            <InteriorFinish>
+              <Type>gypsum board</Type>
+            </InteriorFinish>
+            <Insulation>
+              <AssemblyEffectiveRValue>16.0</AssemblyEffectiveRValue>
+            </Insulation>
+          </Wall>
+          <Wall>
+            <SystemIdentifier id="Wall4" />
+            <WallType>
+              <WoodStud />
+            </WallType>
+            <Area>387.5</Area>
+            <Siding>wood siding</Siding>
+            <SolarAbsorptance>0.7</SolarAbsorptance>
+            <Emittance>0.92</Emittance>
+            <InteriorFinish>
+              <Type>gypsum board</Type>
+            </InteriorFinish>
+            <Insulation>
+              <AssemblyEffectiveRValue>16.0</AssemblyEffectiveRValue>
+            </Insulation>
+          </Wall>
+        </Walls>
+        <FrameFloors>
+          <FrameFloor>
+            <SystemIdentifier id="FrameFloor1" />
+            <Area>387.5</Area>
+            <Insulation>
+              <AssemblyEffectiveRValue>16.0</AssemblyEffectiveRValue>
+            </Insulation>
+          </FrameFloor>
+        </FrameFloors>
+      </Enclosure>
+      <Systems>
+        <HVAC>
+          <HVACPlant>
+            <PrimarySystems>
+              <PrimaryHeatingSystem idref="HeatPump1" />
+            </PrimarySystems>
+            <HeatPump>
+              <HeatPumpType>air-to-air</HeatPumpType>
+              <HeatPumpFuel>electricity</HeatPumpFuel>
+              <HeatingCapacity>12000.0</HeatingCapacity>
+              <CoolingCapacity>12000.0</CoolingCapacity>
+              <BackupAnnualHeatingEfficiency>
+                <Value>1.0</Value>
+              </BackupAnnualHeatingEfficiency>
+              <BackupHeatingCapacity>12000.0</BackupHeatingCapacity>
+              <FractionCoolLoadServed>0.0</FractionCoolLoadServed>
+              <AnnualCoolingEfficiency>
+                <Units>SEER</Units>
+                <Value>16.0</Value>
+              </AnnualCoolingEfficiency>
+              <AnnualHeatingEfficiency>
+                <Units>HSPF</Units>
+                <Value>9.2</Value>
+              </AnnualHeatingEfficiency>
+              <extension>
+                <FanPowerWattsPerCFM>0.375</FanPowerWattsPerCFM>
+                <HeatingCapacityRetention>
+                  <Temperature>5.0</Temperature>
+                </HeatingCapacityRetention>
+              </extension>
+            </HeatPump>
+          </HVACPlant>
+          <HVACControl>
+            <SetpointTempHeatingSeason>68.0</SetpointTempHeatingSeason>
+            <SetpointTempCoolingSeason>82.4</SetpointTempCoolingSeason>
+          </HVACControl>
+        </HVAC>
+      </Systems>
+      <Lighting>
+        <LightingGroup>
+          <SystemIdentifier id="LightingGroup1" />
+          <Location>interior</Location>
+          <FractionofUnitsInLocation>0.0</FractionofUnitsInLocation>
+          <LightingType>
+            <CompactFluorescent />
+          </LightingType>
+        </LightingGroup>
+        <LightingGroup>
+          <SystemIdentifier id="LightingGroup2" />
+          <Location>interior</Location>
+          <FractionofUnitsInLocation>0.0</FractionofUnitsInLocation>
+          <LightingType>
+            <FluorescentTube />
+          </LightingType>
+        </LightingGroup>
+        <LightingGroup>
+          <SystemIdentifier id="LightingGroup3" />
+          <Location>interior</Location>
+          <FractionofUnitsInLocation>1.0</FractionofUnitsInLocation>
+          <LightingType>
+            <LightEmittingDiode />
+          </LightingType>
+        </LightingGroup>
+        <extension>
+          <InteriorUsageMultiplier>1.0</InteriorUsageMultiplier>
+        </extension>
+      </Lighting>
+    </BuildingDetails>
+  </Building>
+</HPXML>

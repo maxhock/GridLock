@@ -1,0 +1,44 @@
+# An OCHRE house made from one R and one C, as InfDB's ro-heat gives them for a building,
+# instead of an HPXML file. composegen builds the equivalent cube
+# (`federates/ochre_house/rc_cube.py`): six equal faces that lose 1 / R watts per kelvin,
+# a capacity of C joules per kelvin, no windows. The numbers below stand for a house of
+# 400 m3 with about 200 W/K heat loss; they are made up, not read from InfDB.
+#
+# The heat pump is set to 8 kW; left out, it is 10 kW, a standard three-phase unit. This house
+# needs 4 kW at 0 C outdoors. Weather is the shared test dataset, which runs from
+# 0 to 20 C; the schedule is OCHRE's bundled one.
+general:
+  name: "OchreRc"
+  start_time: 0
+  end_time: 86400
+  time_step: 3600
+  use_meta_db: "mongo"
+  use_data_db: "postgres"
+federation:
+  id: "local-grid"
+  name: "Local Pandapower Grid"
+  class: "grid"
+  config:
+    layout: "kerber_landnetz_freileitung_1.xlsx"
+  sub_federates:
+    - id: "loadhouse_0"
+      name: "Load profile house"
+      class: "load"
+      config:
+        placement: "fill"
+        electrical_load: "sample_house.csv"
+    - id: "ochre-house_0"
+      name: "OCHRE house from R and C"
+      class: "ochre-house"
+      config:
+        placement: [6]
+        rc:
+          resistance_k_per_w: 0.005
+          capacitance_j_per_k: 30000000  # YAML reads 3e7 as text, so write the digits
+          volume_m3: 400
+          heating_capacity_w: 8000
+        schedule: "ochre/bldg0112631_schedule.csv"
+        weather: "sample_data.csv"
+        latitude: 48.14
+        longitude: 11.58
+        timezone: 1

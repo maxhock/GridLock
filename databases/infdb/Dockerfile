@@ -29,7 +29,7 @@ RUN chmod 1777 /app
 # --- Test stage ---
 FROM base AS test
 RUN uv pip install pytest pytest-mock
-COPY test_main.py .
+COPY test_main.py test_rc_defaults.py .
 RUN pytest --maxfail=1 --disable-warnings -v
 
 # --- Final image ---

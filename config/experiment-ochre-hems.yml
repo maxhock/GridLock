@@ -1,0 +1,58 @@
+# The minimal OCHRE house (config/experiment-ochre-minimal.yml) under a HEMS, with a
+# battery of its own: three federates for one building. The house is the thermal
+# envelope and reports its power to the HEMS. The HEMS asks the battery for the power
+# that brings the meter to its band, here a single target of 350 W (min = max), settles
+# with it inside each step by HELICS iteration, and tells the grid one power: house and
+# battery together. Only the HEMS talks to the grid.
+#
+# `iterate: false` is the same run on plain HELICS time steps: every link is one step
+# behind. config/experiment-ochre-hems-lag.yml is that run. Compare the two in the
+# results DB (`loads_w.grid_total` of the HEMS) or with federates/building_hems/playground/play.py,
+# which models both on a made-up day.
+#
+# This cube draws about 0.1 to 0.65 kW over the test day, so a 2 kWh battery at a
+# 350 W target goes through visible cycles. The battery starts at 50 %.
+general:
+  name: "OchreHems"
+  start_time: 0
+  end_time: 86400
+  time_step: 3600
+  use_meta_db: "mongo"
+  use_data_db: "postgres"
+federation:
+  id: "local-grid"
+  name: "Local Pandapower Grid"
+  class: "grid"
+  config:
+    layout: "kerber_landnetz_freileitung_1.xlsx"
+  sub_federates:
+    - id: "loadhouse_0"
+      name: "Load profile house"
+      class: "load"
+      config:
+        placement: "fill"
+        electrical_load: "sample_house.csv"
+    - id: "building-hems_0"
+      name: "Building HEMS"
+      class: "building-hems"
+      config:
+        placement: [6]
+        strategy: {name: band, min_w: 350, max_w: 350}
+        iterate: true
+      sub_federates:
+        - id: "ochre-house_0"
+          name: "OCHRE minimal cube"
+          class: "ochre-house"
+          config:
+            hpxml: "ochre/minimal-cube.xml"
+            schedule: "ochre/bldg0112631_schedule.csv"
+            weather: "sample_data.csv"
+            latitude: 48.14
+            longitude: 11.58
+            timezone: 1
+        - id: "battery_0"
+          name: "Home battery"
+          class: "battery"
+          config:
+            capacity: "2 kWh"
+            power: "1 kW"
