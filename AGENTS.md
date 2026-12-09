@@ -191,8 +191,10 @@ Expansion differs by class (`_expand_child_instances`):
   All clones run the template's net, passed to the grid federate as `--net_key` (the
   template's dotted tree id), which is why the net key and the federate name are
   separate arguments;
-- a **load player** replays one profile across all its indices and stays a single
-  federate holding all of them.
+- a **load player** is split the same way, one federate per load named after it
+  (`loadhouse_0` at `fill` → `loadhouse_3`, `loadhouse_7`, …), so a load can be given
+  its own profile. The players under one grid still share one container and one
+  process (see "CST monkeypatches").
 
 Unclaimed load indices are legal (the grid zeroes all static loads and sgens at import,
 and sets every load's `scaling` to 1, so they sit at 0 W) but are reported, since they

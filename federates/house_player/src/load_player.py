@@ -4,6 +4,9 @@ Reads a timeseries CSV and publishes ``active_power`` (and optionally
 ``reactive_power``) at each co-simulation time step via HELICS.
 """
 
+import threading
+from typing import Any
+
 import numpy as np
 import pandas as pd
 from cosim_toolbox.sims import Federate
@@ -22,13 +25,47 @@ class LoadPlayerFederate(Federate):
     ``reactive_power`` is matched.
     """
 
-    def __init__(self, federate_name: str, timeseries: pd.DataFrame) -> None:
-        """Bind this federate to the profile it replays."""
+    # CST sets this in create_federate; declared so the override below type-checks.
+    config: dict[str, Any]
+    # The first federate on a shared core creates and connects it. Players that
+    # created theirs at the same moment connected it twice ("multiple connect
+    # calls") and the federation never left initializing mode (1 of 3 MV/LV
+    # parity runs once every profile was read before the threads started).
+    _create_lock = threading.Lock()
+
+    def __init__(
+        self,
+        federate_name: str,
+        timeseries: pd.DataFrame,
+        shared_core: tuple[str, int] | None = None,
+    ) -> None:
+        """Bind this federate to the profile it replays.
+
+        ``shared_core`` is ``(core name, federates in this process)``: every
+        player in one process then joins one HELICS core instead of each
+        starting its own.
+        """
         super().__init__(federate_name)
         self.timeseries = timeseries
+        self._shared_core = shared_core
         # Mapping built after create_federate()
         self._pub_p_keys: list[str] = []
         self._pub_q_keys: list[str] = []
+
+    def run_cosim_loop(self) -> None:
+        """Run CST's loop, then stay connected until the ordering federate is done.
+
+        The one federate with ``wait_for_current_time_update`` (the root grid) is
+        granted the last step only after every other federate has completed it.
+        A federate that disconnected right at that step, while the root was still
+        solving the step before, left the root waiting on it for good: its time
+        grant never came (3 of 5 runs with 4,011 federates). Asking for one step
+        beyond the stop time keeps this federate connected until the root has
+        finished, and the root's disconnect then releases it.
+        """
+        super().run_cosim_loop()
+        if not self.config.get("wait_for_current_time_update", False):
+            self.hfed.request_time(self.stop_time + self.period)
 
     # ------------------------------------------------------------------
     # helpers
@@ -50,6 +87,20 @@ class LoadPlayerFederate(Federate):
         print(
             f"Pub keys built: {len(self._pub_p_keys)} P, " f"{len(self._pub_q_keys)} Q"
         )
+
+    def create_helics_fed(self) -> None:
+        """Join the process's shared HELICS core, if there is one."""
+        if self._shared_core:
+            core_name, federates = self._shared_core
+            self.config = dict(self.config)
+            self.config["core_name"] = core_name
+            self.config["core_init_string"] = (
+                f"{self.config.get('core_init_string', '')} --federates={federates}"
+            ).strip()
+            with self._create_lock:
+                super().create_helics_fed()
+            return
+        super().create_helics_fed()
 
     # ------------------------------------------------------------------
     # CST lifecycle hooks

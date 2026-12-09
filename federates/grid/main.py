@@ -241,6 +241,21 @@ class GridFederate(Federate):
         self.net = net
         self._grid_keys: _GridKeys | None = None
 
+    def run_cosim_loop(self) -> None:
+        """Run CST's loop, then stay connected until the ordering federate is done.
+
+        The one federate with ``wait_for_current_time_update`` (the root grid) is
+        granted the last step only after every other federate has completed it.
+        A federate that disconnected right at that step, while the root was still
+        solving the step before, left the root waiting on it for good: its time
+        grant never came (3 of 5 runs with 4,011 federates). Asking for one step
+        beyond the stop time keeps this federate connected until the root has
+        finished, and the root's disconnect then releases it.
+        """
+        super().run_cosim_loop()
+        if not self.config.get("wait_for_current_time_update", False):
+            self.hfed.request_time(self.stop_time + self.period)
+
     @property
     def grid_keys(self) -> _GridKeys:
         """Key roles, classified on first use.

@@ -34,7 +34,7 @@ RUNNER_FEDERATES = {
 
 # Classes that simulate exactly one connection point and are therefore cloned
 # once per load index they are placed on (see `_expand_child_instances`).
-PER_LOAD_INSTANCE_CLASSES = {"house", "grid"}
+PER_LOAD_INSTANCE_CLASSES = {"house", "grid", "load"}
 
 DEFAULT_COMMAND_TEMPLATES = {
     "broker": "helics_broker --federates={total_federates} --name={name} --ipv4",
@@ -884,9 +884,9 @@ def _expand_child_instances(
     ``lv-grid_3`` and ``lv-grid_7``, two LV federates that share the
     template's net and each carry their own copy of its sub-federates.
 
-    A load player is the opposite case: one federate replays one profile
-    across every load it is placed on, so it stays a single instance holding
-    all its indices.
+    A load player is split the same way, so every load can play a profile of
+    its own (issue #74): ``loadhouse_0`` at ``fill`` becomes ``loadhouse_3``,
+    ``loadhouse_7`` and so on.
 
     Returns:
         ``(instance_id, load_indices_for_that_instance)`` pairs.
@@ -1484,15 +1484,15 @@ def _claim_federate_name(federation, fed_name: str) -> None:
     lose its MV<->LV wiring, silently, when it was registered once as a
     discovered root and again as somebody's child. Names that composegen
     generates make this reachable from a valid-looking config too:
-    ``lv-grid_0`` placed on load 1 runs as ``lv-grid_1``, which is also what a
-    sibling load player declared as ``lv-grid_1`` is called.
+    ``lv-grid_0`` placed on load 1 runs as ``lv-grid_1``, which is also what an
+    unplaced sibling declared as ``lv-grid_1`` (a recorder, say) is called.
     """
     if fed_name in federation.federates:
         raise ValueError(
             f"Federate '{fed_name}' is already registered; registering it again "
-            f"would drop the HELICS keys wired to it so far. Houses and nested "
-            f"grids are renamed after the load they are placed on, so a "
-            f"sibling whose id matches such a name must be renamed."
+            f"would drop the HELICS keys wired to it so far. Load players, houses "
+            f"and nested grids are renamed after the load they are placed on, so "
+            f"a sibling whose id matches such a name must be renamed."
         )
 
 

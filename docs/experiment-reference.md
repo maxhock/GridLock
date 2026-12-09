@@ -220,7 +220,8 @@ A federate wired onto a bare `active_power` key is silently dropped from the pow
 
 A **house** simulates one building, so `placement: [4, 6]` becomes two independent federates named after the load each drives: `house_4` and `house_6`, not `house_0_*`.
 A **nested grid** is cloned the same way, with its subtree (see [Nested grids](#nested-grids)).
-A **load player** replays one profile across all of its indices and stays a single federate.
+A **load player** is split the same way, one federate per load: `loadhouse_0` at `fill` runs as `loadhouse_3`, `loadhouse_7`, and so on, each playing the profile its `electrical_load` gives that load.
+The players under one grid still share a container and a process.
 
 ## Input data
 
@@ -309,8 +310,8 @@ This is what to expect *inside* them.
 
 ### Federate names
 
-A federate is named by its dotted path from the root: `local-grid`, `local-grid.loadhouse_0`, `local-grid.house_4`, `local-grid.house_4.hems_0`.
-For a house or a nested grid the last segment is the load index it drives, not the id declared in the YAML: `mv-grid_0.lv-grid_3`, `mv-grid_0.lv-grid_3.house_4`.
+A federate is named by its dotted path from the root: `local-grid`, `local-grid.loadhouse_7`, `local-grid.house_4`, `local-grid.house_4.hems_0`.
+For anything placed on loads (a load player, a house or a nested grid) the last segment is the load index it drives, not the id declared in the YAML: `mv-grid_0.lv-grid_3`, `mv-grid_0.lv-grid_3.house_4`.
 
 ### HELICS keys
 
@@ -320,7 +321,7 @@ Federates never build these themselves — they discover them from the CST feder
 | Topic | Type | Published by | Example key |
 |---|---|---|---|
 | `load_<idx>/active_power` | double, W | whatever is placed on that load | `local-grid/house_4/load_4/active_power` |
-| `load_<idx>/reactive_power` | double, VAr | same | `local-grid/loadhouse_0/load_7/reactive_power` |
+| `load_<idx>/reactive_power` | double, VAr | same | `local-grid/loadhouse_7/load_7/reactive_power` |
 | `load_<idx>/voltage` | double, pu | the grid | `local-grid/load_4/voltage` |
 | `active_power` | double, W | the root grid | `local-grid/active_power` |
 | `reactive_power` | double, VAr | the root grid | `local-grid/reactive_power` |

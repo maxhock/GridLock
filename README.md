@@ -177,10 +177,10 @@ federation:
 ```
 
 `placement` accepts a load index, a list of them, or `"fill"`.
-A house is expanded into one federate per load index it occupies; a load player stays a single federate covering all of its indices.
+A house or a load player is expanded into one federate per load index it occupies.
 A grid nested under another grid takes a `placement` of the parent's load indices too and is cloned like a house, subtree included; its LV slack must have the voltage base of the MV bus it hangs off.
 Input CSVs and grid layouts (`.xlsx` or pandapower `.json`) live in `data/input/`.
-Every timeseries CSV must cover the full simulated duration — composegen checks this up front and refuses to start otherwise, rather than letting a federate replay its last known value once the data runs out.
+Every timeseries must cover the full simulated duration — composegen checks this up front and refuses to start otherwise, rather than letting a federate replay its last known value once the data runs out.
 
 > **The physical parameters above do not reach a federate yet.**
 > `model`, `capacity`, `power`, `max_production`, `control_strategy` and `accessible` are validated for presence and then discarded.

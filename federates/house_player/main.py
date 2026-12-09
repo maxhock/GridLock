@@ -17,9 +17,11 @@ import argparse
 import os
 import threading
 import traceback
+import uuid
 from collections.abc import Callable
 from functools import partial
 
+from src import shared_stores
 from src.load_player import LoadPlayerFederate, load_timeseries
 
 
@@ -75,10 +77,11 @@ def run_load_player(
     scenario_name: str,
     use_meta_db: str,
     use_data_db: str,
+    shared_core: tuple[str, int] | None = None,
 ) -> None:
     """Run one load player: CST's ``run()`` does create, loop, destroy."""
     ts = load_timeseries(timeseries_path)
-    federate = LoadPlayerFederate(federate_name, ts)
+    federate = LoadPlayerFederate(federate_name, ts, shared_core)
     federate.run(
         scenario_name,
         use_meta_db=use_meta_db,
@@ -129,6 +132,12 @@ def main(
         raise ValueError("scenario_name and at least one load player are required")
 
     use_meta_db, use_data_db = get_db_backends_from_env()
+    # One HELICS core and one pair of DB connections per process, not per player:
+    # with a core per player, 100 players in one container never left
+    # initializing mode, and with a connection each, MongoDB reset at about 450.
+    # The core name must be unique across containers, where every PID is 1.
+    shared_core = (f"load-players-{uuid.uuid4().hex}", len(players))
+    shared_stores.install()
 
     run_concurrently(
         {
@@ -139,6 +148,7 @@ def main(
                 scenario_name,
                 use_meta_db,
                 use_data_db,
+                shared_core,
             )
             for federate_name, timeseries_path in players.items()
         }

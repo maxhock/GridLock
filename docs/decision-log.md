@@ -235,14 +235,14 @@ A rule-based HELICS connector container (issue #2).
 
 **Decision.** Every federate placed on loads drives exactly one load, and is named after it: `placement: [4, 6]` becomes `house_4` and `house_6`.
 Load players follow the same rule, one federate per load, run as threads in the container their siblings share (D27).
-Not implemented yet for load players: today a load player replays one profile across all its indices as a single federate.
+That is what lets every load play a profile of its own (issue #74).
 
 **Why.** A house simulates one building, so one federate publishing several load keys would multiply its energy (b107324).
 Load players should follow the same strategy as every other class rather than be the exception.
 The cost that once argued for one federate across many loads, a container and a process per federate, is gone since same-image siblings share a container as threads (D27, PR #72).
 
 **Rejected.** One house federate publishing several load keys.
-One load-player federate holding many loads, the current state, which is to be replaced.
+One load-player federate holding many loads: every load it held drew the same power at the same time, so no profile could differ between loads (issue #74).
 
 **Sources.** b107324, issue #74, PR #72, maintainer.
 
@@ -460,6 +460,28 @@ Builds take longer than the run itself (e1c0e50).
 **Rejected.** Running as root.
 
 **Sources.** cd1fd00.
+
+### D43: The load players of one process share a HELICS core and the CST stores
+
+**Decision.** The load players in one container join one HELICS core and share one MongoDB and one PostgreSQL connection, and read the scenario and federation documents once (`federates/house_player/src/shared_stores.py`).
+
+**Why.** One federate per load (D16) puts hundreds of players in one process.
+With a core per player, 100 players in one container never left initializing mode; with connections per player, a container of 400 ran out of file handles and MongoDB reset connections at about 450 (issue #74).
+
+**Rejected.** A core and a pair of connections per player, CST's default.
+
+**Sources.** issue #74, maintainer.
+
+### D44: Federates stay connected one step past the stop time
+
+**Decision.** Every grid and load player that does not hold `wait_for_current_time_update` requests one more time step after CST's loop ends, and leaves when the root grid disconnects.
+
+**Why.** The root grid is granted the last step only after every other federate has completed it.
+A federate that disconnected right at that step, while the root was still solving the step before, left the root waiting for a grant that never came: 3 of 5 runs with 4,011 federates hung (issue #74).
+
+**Rejected.** Disconnecting at the stop time, CST's default.
+
+**Sources.** issue #74, maintainer.
 
 ## Policies
 

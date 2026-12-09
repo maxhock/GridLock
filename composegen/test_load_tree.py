@@ -21,6 +21,8 @@ from transform import transform
 
 GRID_ID = "local-grid"
 NUM_LOADS = 8
+# The loads `fill` leaves to the load player once the houses took 4 and 6.
+FILL_LOADS = [0, 1, 2, 3, 5, 7]
 
 # Same shape as config/experiment-local-grid.yml. The two paths are the only
 # differences: the layout file is a stub (infdb, not composegen, reads it) and
@@ -112,7 +114,9 @@ def _net_json(num_loads: int, vn_kv: float = 0.4, ext_grids: int = 1) -> str:
 def _write_timeseries(path: Path, seconds: int, step: int) -> None:
     """Write a CSV with a `timestamp` column covering ``seconds`` seconds."""
     timestamps = list(range(0, seconds + step, step))
-    pd.DataFrame({"timestamp": timestamps, "power": [1.0] * len(timestamps)}).to_csv(
+    ones = [1.0] * len(timestamps)
+    # `power` is what a house reads, `base_load` what a load player reads.
+    pd.DataFrame({"timestamp": timestamps, "power": ones, "base_load": ones}).to_csv(
         path, index=False
     )
 
@@ -244,9 +248,10 @@ def test_timeseries_tables_are_created_for_the_federates_schema(
 
 def test_federate_names(generated: Generated) -> None:
     # `house_0` at placement [4, 6] becomes one house per load, named after it.
+    # The load player is split the same way, one federate per load `fill` found.
     assert set(generated.federates) == {
         "local-grid",
-        "local-grid.loadhouse_0",
+        *(f"local-grid.loadhouse_{idx}" for idx in FILL_LOADS),
         "local-grid.house_4",
         "local-grid.house_4.hems_0",
         "local-grid.house_6",
@@ -261,11 +266,14 @@ def test_federate_commands(generated: Generated) -> None:
             f"python3 main.py --scenario {scenario} "
             "--federate_name local-grid --net_key local-grid"
         ),
-        "local-grid.loadhouse_0": (
-            f"python3 main.py --scenario {scenario} "
-            "--federate_name local-grid.loadhouse_0 "
-            "--timeseries /data/input/load_profile.csv"
-        ),
+        **{
+            f"local-grid.loadhouse_{idx}": (
+                f"python3 main.py --scenario {scenario} "
+                f"--federate_name local-grid.loadhouse_{idx} "
+                "--timeseries /data/input/load_profile.csv"
+            )
+            for idx in FILL_LOADS
+        },
         "local-grid.house_4": (
             f"python3 house/main.py --scenario {scenario} "
             "--federate_name local-grid.house_4"
@@ -386,17 +394,18 @@ def test_grid_keys(generated: Generated) -> None:
         "local-grid/reactive_power",
     }
     assert generated.subs("local-grid") == (
-        _grid_keys([0, 1, 2, 3, 5, 7], "loadhouse_0")
+        set().union(*(_grid_keys([i], f"loadhouse_{i}") for i in FILL_LOADS))
         | _grid_keys([4], "house_4")
         | _grid_keys([6], "house_6")
     )
 
 
-def test_load_player_keys(generated: Generated) -> None:
-    # One federate replays one profile on every load `fill` resolved to.
-    fed = "local-grid.loadhouse_0"
-    assert generated.pubs(fed) == _grid_keys([0, 1, 2, 3, 5, 7], "loadhouse_0")
-    assert generated.subs(fed) == _voltage_keys([0, 1, 2, 3, 5, 7])
+@pytest.mark.parametrize("load_idx", FILL_LOADS)
+def test_load_player_keys(generated: Generated, load_idx: int) -> None:
+    # Every load `fill` resolved to gets a player of its own, named after it.
+    fed = f"local-grid.loadhouse_{load_idx}"
+    assert generated.pubs(fed) == _grid_keys([load_idx], f"loadhouse_{load_idx}")
+    assert generated.subs(fed) == _voltage_keys([load_idx])
 
 
 @pytest.mark.parametrize("load_idx", [4, 6])
@@ -424,15 +433,21 @@ def test_only_the_grid_waits_for_current_time(generated: Generated) -> None:
     assert waiting == {GRID_ID}
 
 
-def test_compose_has_a_service_per_federate(generated: Generated) -> None:
+def test_compose_has_a_service_per_federate_but_groups_load_players(
+    generated: Generated,
+) -> None:
     services = {
         line[2:-1]
         for line in generated.compose.splitlines()
         if line.startswith("  ") and not line.startswith("   ") and line.endswith(":")
     }
-    assert services == {"helics"} | set(generated.federates)
-    # The broker is sized for the federates (it adds 2 for itself).
-    assert "helics_broker --ipv4 -f 6 " in generated.compose
+    players = {f"{GRID_ID}.loadhouse_{idx}" for idx in FILL_LOADS}
+    # The load players under one grid share a container (`GROUPED_IMAGES`).
+    assert services == {"helics", f"{GRID_ID}.house_player-group"} | (
+        set(generated.federates) - players
+    )
+    # The broker counts federates, not services (it adds 2 for itself).
+    assert f"helics_broker --ipv4 -f {len(generated.federates)} " in generated.compose
 
 
 @pytest.mark.parametrize("house", ["house_4", "house_6"])
@@ -455,6 +470,8 @@ def test_house_exogenous_data_is_stored_for_the_house(
 MV_ID = "mv-grid_0"
 MV_LOADS = 6
 LV_LOADS = 8
+MV_FILL_LOADS = [0, 2, 4]
+LV_FILL_LOADS = [0, 1, 2, 3, 5, 7]
 
 # MV loads 1 and 3 each carry an LV grid (one clone per load), load 5 a unique
 # feeder, and the MV-level player fills the rest: 0, 2 and 4. The house and the
@@ -555,7 +572,7 @@ def _lv_clone_federates(clone: str) -> set[str]:
     fed = f"{MV_ID}.{clone}"
     return {
         fed,
-        f"{fed}.lvload_0",
+        *(f"{fed}.lvload_{idx}" for idx in LV_FILL_LOADS),
         f"{fed}.house_4",
         f"{fed}.house_4.hems_0",
         f"{fed}.house_6",
@@ -573,14 +590,21 @@ def _power(fed: str, loads: Iterable[int]) -> set[str]:
     return _keys(fed, loads, ("active_power", "reactive_power"))
 
 
+def _players(parent: str, base: str, loads: Iterable[int]) -> set[str]:
+    """Power keys of the per-load players ``<parent>.<base>_<idx>``."""
+    return set().union(*(_power(f"{parent}.{base}_{idx}", [idx]) for idx in loads))
+
+
 def test_mv_lv_federate_set(mv_lv: Generated) -> None:
     # `lv-grid_0` at [1, 3] is cloned per MV load, subtree included; the house
     # inside is split per LV load as it is in any other grid.
     assert set(mv_lv.federates) == (
-        {MV_ID, f"{MV_ID}.mvload_0"}
+        {MV_ID}
+        | {f"{MV_ID}.mvload_{idx}" for idx in MV_FILL_LOADS}
         | _lv_clone_federates("lv-grid_1")
         | _lv_clone_federates("lv-grid_3")
-        | {f"{MV_ID}.lv-feeder_5", f"{MV_ID}.lv-feeder_5.feederload_0"}
+        | {f"{MV_ID}.lv-feeder_5"}
+        | {f"{MV_ID}.lv-feeder_5.feederload_{idx}" for idx in range(LV_LOADS)}
     )
 
 
@@ -624,26 +648,26 @@ def test_mv_lv_mv_grid_keys(mv_lv: Generated) -> None:
         f"{MV_ID}/reactive_power",
     }
     assert mv_lv.subs(MV_ID) == (
-        _power(f"{MV_ID}.mvload_0", [0, 2, 4])
+        _players(MV_ID, "mvload", MV_FILL_LOADS)
         | _power(f"{MV_ID}.lv-grid_1", [1])
         | _power(f"{MV_ID}.lv-grid_3", [3])
         | _power(f"{MV_ID}.lv-feeder_5", [5])
     )
 
 
-def test_mv_lv_fill_player_holds_exactly_the_unclaimed_mv_loads(
-    mv_lv: Generated,
+@pytest.mark.parametrize("idx", MV_FILL_LOADS)
+def test_mv_lv_fill_players_hold_exactly_the_unclaimed_mv_loads(
+    mv_lv: Generated, idx: int
 ) -> None:
-    fed = f"{MV_ID}.mvload_0"
-    assert mv_lv.pubs(fed) == _power(fed, [0, 2, 4])
-    assert mv_lv.subs(fed) == _keys(MV_ID, [0, 2, 4], ["voltage"])
+    fed = f"{MV_ID}.mvload_{idx}"
+    assert mv_lv.pubs(fed) == _power(fed, [idx])
+    assert mv_lv.subs(fed) == _keys(MV_ID, [idx], ["voltage"])
 
 
 @pytest.mark.parametrize("idx", [1, 3])
 def test_mv_lv_clone_is_coupled_to_its_parent_load(mv_lv: Generated, idx: int) -> None:
     clone = f"{MV_ID}.lv-grid_{idx}"
     house_4, house_6 = f"{clone}.house_4", f"{clone}.house_6"
-    lvload = f"{clone}.lvload_0"
 
     # Upstream: power out on the parent's load, voltage in from it.
     # Downstream: a voltage per LV load, power in from the clone's own children.
@@ -652,7 +676,7 @@ def test_mv_lv_clone_is_coupled_to_its_parent_load(mv_lv: Generated, idx: int) -
     )
     assert mv_lv.subs(clone) == (
         _keys(MV_ID, [idx], ["voltage"])
-        | _power(lvload, [0, 1, 2, 3, 5, 7])
+        | _players(clone, "lvload", LV_FILL_LOADS)
         | _power(house_4, [4])
         | _power(house_6, [6])
     )
@@ -665,9 +689,9 @@ def test_mv_lv_the_subtree_is_replicated_per_clone(mv_lv: Generated) -> None:
         hems = f"{house}.hems_0"
         house_path = house.replace(".", "/")
 
-        assert mv_lv.pubs(f"{clone}.lvload_0") == _power(
-            f"{clone}.lvload_0", [0, 1, 2, 3, 5, 7]
-        )
+        for lv_idx in LV_FILL_LOADS:
+            player = f"{clone}.lvload_{lv_idx}"
+            assert mv_lv.pubs(player) == _power(player, [lv_idx])
         assert mv_lv.pubs(house) == _power(house, [4]) | {f"{house_path}/state"}
         assert mv_lv.subs(house) == _keys(clone, [4], ["voltage"]) | {
             f"{house_path}/hems_0/control"
@@ -681,12 +705,13 @@ def test_mv_lv_the_subtree_is_replicated_per_clone(mv_lv: Generated) -> None:
 
 def test_mv_lv_feeder_covers_every_lv_load(mv_lv: Generated) -> None:
     feeder = f"{MV_ID}.lv-feeder_5"
-    player = f"{feeder}.feederload_0"
 
     assert mv_lv.pubs(feeder) == _power(feeder, [5]) | _keys(
         feeder, range(LV_LOADS), ["voltage"]
     )
-    assert mv_lv.pubs(player) == _power(player, range(LV_LOADS))
+    assert mv_lv.subs(feeder) == _keys(MV_ID, [5], ["voltage"]) | _players(
+        feeder, "feederload", range(LV_LOADS)
+    )
 
 
 def test_mv_lv_house_exogenous_data_is_stored_per_clone(mv_lv: Generated) -> None:
@@ -749,17 +774,16 @@ def test_mv_lv_voltage_is_labelled_per_unit(mv_lv: Generated) -> None:
 def test_sibling_named_like_a_grid_clone_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # `lv-grid_0` on load 1 runs as `lv-grid_1`. A load player declared under
-    # that id after it would replace the clone's config and coupling keys.
+    # `lv-grid_0` on load 1 runs as `lv-grid_1`. A sibling declared under that
+    # id after it would replace the clone's config and coupling keys. Every
+    # load-placed class is renamed after its own load, and two of them never
+    # share a load, so only an unplaced class can still clash.
     clashing = (
         _mv_lv_yaml(mv_load_placement="[0, 2]")
         + """\
     - id: "lv-grid_1"
-      name: "MV load player 2"
-      class: "load"
-      config:
-        placement: [4]
-        electrical_load: "load_profile.csv"
+      name: "Recorder"
+      class: "recorder"
 """
     )
 

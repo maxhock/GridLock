@@ -715,9 +715,11 @@ def test_resolve_load_placement_returns_resolved_indices() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_expand_child_instances_keeps_load_player_as_one_instance() -> None:
+def test_expand_child_instances_splits_load_player_per_load_index() -> None:
     assert _expand_child_instances("loadhouse_0", "load", [0, 1, 2]) == [
-        ("loadhouse_0", [0, 1, 2])
+        ("loadhouse_0", [0]),
+        ("loadhouse_1", [1]),
+        ("loadhouse_2", [2]),
     ]
 
 
