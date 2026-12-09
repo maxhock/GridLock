@@ -243,8 +243,10 @@ A single profile, and every file in a folder or zip, has these columns:
 | Column | Required | Unit |
 |---|---|---|
 | `timestamp` | yes | Unix epoch seconds, ISO 8601, or datetime cells. Epoch stamps are shifted so the first row is `t=0`. |
-| `base_load` | yes | W |
-| `reactive_power` | no | VAr, zero if absent |
+| `active_load` | yes | W |
+| `reactive_load` | no | VAr, zero if absent |
+
+The old names `base_load` and `reactive_power` are refused, so rename them in older profiles.
 
 A column-per-load source holds an active part, `active_load` (W), and optionally a reactive part, `reactive_load` (VAr, zero if absent):
 

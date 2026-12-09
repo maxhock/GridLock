@@ -16,7 +16,7 @@ class LoadPlayerFederate(Federate):
     """CST federate that replays a load timeseries.
 
     The profile is a frame of ``timestamp`` (seconds from the start),
-    ``base_load`` (W) and ``reactive_power`` (VAr), as ``profiles.read_profile``
+    ``active_load`` (W) and ``reactive_load`` (VAr), as ``profiles.read_profile``
     returns it.
 
     Publication keys are discovered dynamically from the CST
@@ -158,4 +158,4 @@ def lookup_power(timeseries: pd.DataFrame, sim_time: float) -> tuple[float, floa
     idx = max(0, idx)
 
     row = timeseries.iloc[idx]
-    return float(row["base_load"]), float(row["reactive_power"])
+    return float(row["active_load"]), float(row["reactive_load"])

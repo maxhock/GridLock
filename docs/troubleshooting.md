@@ -183,8 +183,8 @@ Drop `duration` to keep `start_time`/`end_time`, or see the table in [`experimen
 **`[General] '<key>' carries a UTC offset`** / **`must fall on a whole second`**
 composegen normalises time strings to the `YYYY-MM-DDTHH:MM:SS` CST parses, and refuses what that form cannot hold.
 
-**`CSV ... missing required 'timestamp' column`** / **`'base_load'`**
-A load player's profile.
+**`... is missing the required 'timestamp' column`** / **`'active_load'`** / **`has the old column(s)`**
+A load player's profile; `base_load` and `reactive_power` were renamed to `active_load` and `reactive_load`.
 Required columns are in [`experiment-reference.md`](experiment-reference.md#input-data).
 
 **The run hangs**

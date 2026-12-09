@@ -29,8 +29,8 @@ def _single(idx: int) -> pd.DataFrame:
     return pd.DataFrame(
         {
             "timestamp": TIMESTAMPS,
-            "base_load": ACTIVE[idx],
-            "reactive_power": REACTIVE[idx],
+            "active_load": ACTIVE[idx],
+            "reactive_load": REACTIVE[idx],
         }
     )
 
@@ -39,8 +39,8 @@ def _assert_profiles(source: Path) -> None:
     for idx in ACTIVE:
         profile = read_profile(f"{source}#load_{idx}")
         assert list(profile["timestamp"]) == TIMESTAMPS
-        assert list(profile["base_load"]) == ACTIVE[idx]
-        assert list(profile["reactive_power"]) == REACTIVE[idx]
+        assert list(profile["active_load"]) == ACTIVE[idx]
+        assert list(profile["reactive_load"]) == REACTIVE[idx]
 
 
 def _write_xlsx(path: Path, sheets: dict[str, pd.DataFrame]) -> Path:
@@ -107,12 +107,12 @@ def _write(table: pd.DataFrame, path: Path) -> None:
 def test_feather_alone_is_one_profile_like_a_csv(tmp_path: Path) -> None:
     source = tmp_path / "one.feather"
     _single(3).to_feather(source)
-    assert list(read_profile(str(source))["base_load"]) == ACTIVE[3]
+    assert list(read_profile(str(source))["active_load"]) == ACTIVE[3]
 
 
 def test_missing_reactive_part_is_zero(tmp_path: Path) -> None:
     source = _write_xlsx(tmp_path / "p.xlsx", {"active_load": _wide(ACTIVE)})
-    assert (read_profile(f"{source}#load_7")["reactive_power"] == 0.0).all()
+    assert (read_profile(f"{source}#load_7")["reactive_load"] == 0.0).all()
 
 
 def test_excel_datetime_cells_become_seconds_from_the_start(tmp_path: Path) -> None:

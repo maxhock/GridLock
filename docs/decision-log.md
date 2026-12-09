@@ -221,6 +221,7 @@ One reader, `federates/house_player/src/profiles.py`, reads them all; composegen
 
 **Why.** With one profile on every connection all household peaks coincide, which overstates the load at the transformer (issue #74).
 Profiles are keyed by load index, as nested grid files already are (`placement: filename`), so the assignment can be repeated from the experiment and its data alone.
+Every shape calls the quantities `active_load` and `reactive_load`, the single profile included, which used to say `base_load` and `reactive_power`; the old names are refused rather than read, so a half-renamed file cannot play as zero VAr.
 A single reader keeps composegen's checks and the players' playback from disagreeing; the checks refuse empty cells, missing or stray columns and short profiles, because a player would otherwise publish NaN or hold its last value (D34).
 Each process parses a source once before its player threads start, so thousands of players on one workbook share one copy.
 

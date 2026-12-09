@@ -33,8 +33,8 @@ composegen also registers a `load_<idx>/voltage` subscription for each of its in
 | Column | Required | Unit |
 |---|---|---|
 | `timestamp` | yes | Unix epoch seconds or ISO 8601 |
-| `base_load` | yes | W |
-| `reactive_power` | no | VAr, zero if absent |
+| `active_load` | yes | W |
+| `reactive_load` | no | VAr, zero if absent |
 
 Epoch timestamps are shifted so the first row sits at `t=0`, matching HELICS granted time.
 The CSV is the one input in this project passed as a **file path** (`--timeseries`) rather than through the metadata store, so it is read from the `data/` mount at runtime.

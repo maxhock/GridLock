@@ -28,7 +28,7 @@ dataset:
     feature_columns:
       price: "electricity_price"
       pv: "pv_generation"
-      load: "base_load"
+      load: "active_load"
       ambient_temperature: "ambient_temp"
     dt_seconds: 900
     use_time_features: true

@@ -455,7 +455,7 @@ def test_validate_tree_collects_every_error_before_raising(capsys) -> None:
 def _player_covering(tmp_path: Path, seconds: int) -> Tree:
     """A load player whose CSV runs from 0 to ``seconds`` in 900 s rows."""
     rows = "\n".join(f"{t},1000.0,0.0" for t in range(0, seconds + 1, 900))
-    (tmp_path / "profile.csv").write_text(f"timestamp,base_load,reactive\n{rows}\n")
+    (tmp_path / "profile.csv").write_text(f"timestamp,active_load,reactive\n{rows}\n")
     return _tree_with_root({"class": "load", "electrical_load": "profile.csv"})
 
 

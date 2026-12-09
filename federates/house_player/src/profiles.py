@@ -3,8 +3,8 @@
 An experiment names one source per ``load`` node, in one of three shapes:
 
 - **one profile**, played on every load the node is placed on: a ``.csv`` or
-  ``.feather`` table with ``timestamp``, ``base_load`` (W) and optionally
-  ``reactive_power`` (VAr);
+  ``.feather`` table with ``timestamp``, ``active_load`` (W) and optionally
+  ``reactive_load`` (VAr);
 - **a file per load**: a folder or a ``.zip`` holding ``load_<idx>.csv`` or
   ``load_<idx>.feather``, each shaped like the single profile;
 - **a column per load**: an ``.xlsx`` workbook with the sheets ``active_load``
@@ -15,7 +15,7 @@ An experiment names one source per ``load`` node, in one of three shapes:
 
 The last two are bundles: composegen gives each load player ``<path>#load_<idx>``,
 the profile of the load it drives. A missing reactive part is zero VAr, as it has
-always been for the single CSV.
+always been for the single CSV. Every shape names the two quantities the same way.
 
 composegen reads this same module, through a Compose build context, to check every
 profile before anything starts. So it is imported by path too (tools/parity_common)
@@ -37,6 +37,10 @@ SINGLE_SUFFIXES = {".csv", ".feather"}
 FILE_BUNDLE_SUFFIXES = {".zip"}
 WIDE_SUFFIXES = {".xlsx", ".h5", ".npz"}
 ACTIVE, REACTIVE = "active_load", "reactive_load"
+# A single profile's names before every shape shared the two above. Refused rather
+# than read: a file with ``active_load`` but the old ``reactive_power`` would
+# otherwise play back as zero VAr without a word.
+_RENAMED = {"base_load": ACTIVE, "reactive_power": REACTIVE}
 
 _PROFILE_NAME = re.compile(r"load_(\d+)")
 _MEMBER_NAME = re.compile(r"(load_\d+)(\.csv|\.feather)")
@@ -71,7 +75,7 @@ def source_shape_error(name: str) -> str | None:
 
 
 def read_profile(source: str) -> pd.DataFrame:
-    """One load's profile: ``timestamp`` (s from the start), ``base_load``, ``reactive_power``.
+    """One load's profile: ``timestamp`` (s from the start), ``active_load``, ``reactive_load``.
 
     ``source`` is a single-profile file, or ``<bundle>#load_<idx>``. Every source is
     parsed once per process and its frames are shared, so a thousand players on
@@ -214,11 +218,9 @@ def _wide_bundle(source: Path) -> dict[str, pd.DataFrame]:
 
     profiles: dict[str, pd.DataFrame] = {}
     for name in names:
-        table = pd.DataFrame(
-            {"timestamp": active["timestamp"], "base_load": active[name]}
-        )
+        table = pd.DataFrame({"timestamp": active["timestamp"], ACTIVE: active[name]})
         if reactive is not None:
-            table["reactive_power"] = reactive[name]
+            table[REACTIVE] = reactive[name]
         profiles[name] = _normalise(table, f"{source} column {name}")
     return profiles
 
@@ -317,17 +319,23 @@ def _profile_columns(table: pd.DataFrame, label: str) -> list[str]:
 
 def _normalise(table: pd.DataFrame, label: str) -> pd.DataFrame:
     """Check a profile and put it on simulation-relative seconds."""
-    for column in ("timestamp", "base_load"):
+    renamed = [old for old in _RENAMED if old in table.columns]
+    if renamed:
+        raise ValueError(
+            f"{label} has the old column(s) {renamed}; rename them to "
+            f"{[_RENAMED[old] for old in renamed]}."
+        )
+    for column in ("timestamp", ACTIVE):
         if column not in table.columns:
             raise ValueError(f"{label} is missing the required '{column}' column.")
 
     profile = pd.DataFrame(
         {
             "timestamp": _epoch_seconds(table["timestamp"], label),
-            "base_load": pd.to_numeric(table["base_load"], errors="coerce"),
-            "reactive_power": (
-                pd.to_numeric(table["reactive_power"], errors="coerce")
-                if "reactive_power" in table.columns
+            ACTIVE: pd.to_numeric(table[ACTIVE], errors="coerce"),
+            REACTIVE: (
+                pd.to_numeric(table[REACTIVE], errors="coerce")
+                if REACTIVE in table.columns
                 else 0.0
             ),
         }

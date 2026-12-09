@@ -115,8 +115,8 @@ def _write_timeseries(path: Path, seconds: int, step: int) -> None:
     """Write a CSV with a `timestamp` column covering ``seconds`` seconds."""
     timestamps = list(range(0, seconds + step, step))
     ones = [1.0] * len(timestamps)
-    # `power` is what a house reads, `base_load` what a load player reads.
-    pd.DataFrame({"timestamp": timestamps, "power": ones, "base_load": ones}).to_csv(
+    # `power` is what a house reads, `active_load` what a load player reads.
+    pd.DataFrame({"timestamp": timestamps, "power": ones, "active_load": ones}).to_csv(
         path, index=False
     )
 
@@ -981,7 +981,9 @@ def test_a_short_profile_in_a_bundle_is_refused(
         folder.mkdir()
         for idx in FILL_LOADS:
             end = 3600 if idx == 5 else 86400
-            rows = [{"timestamp": t, "base_load": 1.0} for t in range(0, end + 1, 3600)]
+            rows = [
+                {"timestamp": t, "active_load": 1.0} for t in range(0, end + 1, 3600)
+            ]
             pd.DataFrame(rows).to_csv(folder / f"load_{idx}.csv", index=False)
 
     with pytest.raises(ValueError, match="coverage"):

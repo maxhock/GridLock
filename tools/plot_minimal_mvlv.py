@@ -113,8 +113,8 @@ def reference(ramp: pd.DataFrame, times: pd.Index) -> pd.DataFrame:
     rows = []
     for t in times:
         r = ramp.loc[int(t)]
-        net.load.at[load, "p_mw"] = r.base_load / 1e6
-        net.load.at[load, "q_mvar"] = r.reactive_power / 1e6
+        net.load.at[load, "p_mw"] = r.active_load / 1e6
+        net.load.at[load, "q_mvar"] = r.reactive_load / 1e6
         pp.runpp(net)
         rows.append(
             {
