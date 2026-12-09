@@ -69,7 +69,7 @@ federation:
 | `class` | Image | Required `config` | Optional |
 |---|---|---|---|
 | `grid` | `federates/grid` | exactly one of `layout` or `location`; nested under another grid: a `layout` and a `placement` | — |
-| `load` | `federates/house_player` | `electrical_load` (a `.csv`), `placement` | — |
+| `load` | `federates/house_player` | `electrical_load` (one profile, or one per load: see [`electrical_load`](#electrical_load--the-load-players-profiles)), `placement` | — |
 | `house` | `federates/house` | `exogenous_data` (a `.csv`), `model`†, `placement` | — |
 | `pv` | `federates/house` | `capacity`†, `max_production`† | — |
 | `battery` | `federates/house` | `capacity`†, `power`† | — |
@@ -227,17 +227,54 @@ The players under one grid still share a container and a process.
 
 Files named in an experiment are resolved against `data/input/`.
 
-### `electrical_load` — the load player's profile
+### `electrical_load` — the load player's profiles
+
+`electrical_load` names one source, in one of three shapes:
+
+| Shape | Give it as | Each load plays |
+|---|---|---|
+| One profile | a `.csv` or `.feather` file | the same profile |
+| A file per load | a folder, or a `.zip`, of `load_<idx>.csv` or `load_<idx>.feather` | its own file |
+| A column per load | an `.xlsx` workbook, an `.h5` file or an `.npz` archive (below) | its own column |
+
+`<idx>` is the pandapower load index, as in [Placement](#placement).
+A single profile, and every file in a folder or zip, has these columns:
 
 | Column | Required | Unit |
 |---|---|---|
-| `timestamp` | yes | Unix epoch seconds or ISO 8601. Epoch stamps are shifted so the first row is `t=0`. |
+| `timestamp` | yes | Unix epoch seconds, ISO 8601, or datetime cells. Epoch stamps are shifted so the first row is `t=0`. |
 | `base_load` | yes | W |
 | `reactive_power` | no | VAr, zero if absent |
 
+A column-per-load source holds an active part, `active_load` (W), and optionally a reactive part, `reactive_load` (VAr, zero if absent):
+
+| Format | Active part | Reactive part | Layout of each part |
+|---|---|---|---|
+| `.xlsx` | sheet `active_load` | sheet `reactive_load` | a `timestamp` column, then one `load_<idx>` column per load |
+| `.h5` | key `active_load` | key `reactive_load` | a pandas table shaped like the sheet |
+| `.npz` | array `active_load` | array `reactive_load` | 2-D, one row per entry of the 1-D array `timestamp` and one column per entry of the 1-D integer array `load_index` |
+
+```yaml
+- id: "loadhouse_0"
+  class: "load"
+  config:
+    placement: "fill"
+    electrical_load: "profiles.xlsx"   # load 3 plays column load_3, and so on
+```
+
+composegen reads every profile before anything starts, with the reader the load players use (`federates/house_player/src/profiles.py`), and refuses:
+
+- a placed load whose profile is missing from the source;
+- an empty or non-numeric value anywhere in a profile, which a player would publish as NaN;
+- in a folder or zip, a file not named `load_<idx>.csv` / `load_<idx>.feather`, or two files for one load;
+- in a column-per-load source, a column other than `timestamp` and `load_<idx>`, a part other than `active_load` / `reactive_load`, or a reactive part whose loads or timestamps differ from the active part's.
+
+A profile in the source that no placed load plays is reported but allowed, since one source can serve several grids; it looks exactly like a mistyped index, so read the report.
+
 Rows are held, not interpolated: a lookup returns the nearest previous sample, and the first row for anything before it.
 
-Standard load profile names such as `H0` or `H25` are accepted by the schema but not implemented — give it a CSV.
+Standard load profile names such as `H0` or `H25` are not implemented; a name without a suffix is taken for a folder, and refused when there is none.
+Drawing a profile per household from statistics, as SurroGrid does, is issue #87.
 
 ### `exogenous_data` — the house's dataset
 
@@ -263,7 +300,7 @@ The house resamples the dataset onto the federation's `time_step` at startup —
 
 ### Coverage
 
-Every `electrical_load` and `exogenous_data` CSV has to cover the whole run, and composegen checks this before anything starts.
+Every `electrical_load` profile, each one of a bundle included, and every `exogenous_data` CSV has to cover the whole run, and composegen checks this before anything starts.
 Without the check a load player silently repeats its last known value once the data runs out, producing a flat load that still reports success.
 
 The run length checked is the resolved duration, however the times were given.
@@ -275,7 +312,8 @@ A CSV longer than needed is fine.
 | File | Use |
 |---|---|
 | `sample_data.csv` | house `exogenous_data`; the working example |
-| `sample_house.csv` | load player `electrical_load`; the working example |
+| `sample_house.csv` | load player `electrical_load`; the working example of one profile for every load |
+| `e2e_kerber_parity_loads.xlsx` | load player `electrical_load` with a column per load, distinct for every load; the Kerber parity check plays it |
 | `kerber_landnetz_freileitung_1.xlsx`, `kerber_landnetz_kabel_1.xlsx` | grid `layout`, exported by `tools/pandapower2xlsx.py`; LV nets with a 10 kV slack |
 | `kerber_landnetz_freileitung_1_20kv.xlsx`, `kerber_landnetz_kabel_1_20kv.xlsx` | the same nets re-rated to a 20 kV slack by `tools/make_lv_variant.py`; the LV grids for a 20 kV MV net |
 | `mv_synthetic_20kv.json` | grid `layout`: a synthetic 20 kV MV net (110 kV infeed, HV/MV trafo, two radial feeders, 6 loads) built by `tools/make_synthetic_mv.py`; the committed stand-in for a real MV net |

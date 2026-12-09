@@ -38,8 +38,8 @@ from mvlv_merge import MergedNet, build_merged_net, power_into_part
 from parity_common import (
     REPO_ROOT,
     add_postgres_arguments,
-    load_timeseries,
     lookup_power,
+    read_profile,
     postgres_dsn,
     resolve_run_window,
     sanitize_net_for_power_flow,
@@ -199,7 +199,7 @@ def _apply_constant(
     net: pp.pandapowerNet, loads: list[int], csv: Path, t: float
 ) -> None:
     """Write a profile's power onto `loads` as grid/main.py does (W -> MW)."""
-    p_w, q_var = lookup_power(load_timeseries(str(csv)), t)
+    p_w, q_var = lookup_power(read_profile(str(csv)), t)
     for idx in loads:
         net.load.at[idx, "p_mw"] = p_w / 1e6
         net.load.at[idx, "q_mvar"] = q_var / 1e6

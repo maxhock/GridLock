@@ -16,6 +16,7 @@ import yaml
 from omegaconf import DictConfig
 from treelib import Tree
 
+import profiles
 from transform import (
     HOUSE_CONTROLLER_CLASSES,
     LOAD_PLACED_CLASSES,
@@ -1273,27 +1274,62 @@ def _wire_grid_child(
     return child_pub_keys
 
 
-def _resolve_timeseries_path(child_data: dict, federate_name: str) -> str:
-    """Map a load federate's ``electrical_load`` to its container path.
+def _resolve_timeseries_path(
+    child_data: dict, federate_name: str, load_idx: int, data_input_path: Path
+) -> str:
+    """The ``--timeseries`` source of the player on load ``load_idx``, in the container.
 
-    Only CSV files are supported. Anything else - notably the standard load
-    profile names ``H0``/``H25`` that the schema accepts and the shipped
-    configs use - previously fell back to ``sample_house.csv`` without a
-    word, so the run looked successful while replaying a different building
-    than the config asked for. ``validate_tree`` rejects those cases up
-    front; this raise is the backstop, because there is no correct value to
-    substitute here.
+    A single profile is played as it is on every load. A bundle (a folder, zip,
+    workbook, HDF5 or npz with one profile per load) must hold this load's
+    profile, ``load_<idx>``; the player is pointed at ``<bundle>#load_<idx>``.
+
+    Standard load profile names such as ``H0``/``H25`` once fell back to
+    ``sample_house.csv`` without a word, replaying a different building than the
+    config asked for. ``validate_tree`` rejects those up front; this raise is
+    the backstop, because there is no correct value to substitute here.
     """
-    electrical_load = child_data.get("electrical_load")
-
-    if not electrical_load or not str(electrical_load).endswith(".csv"):
+    electrical_load = str(child_data.get("electrical_load") or "").rstrip("/")
+    if not electrical_load or profiles.source_shape_error(electrical_load):
         raise ValueError(
-            f"Load '{federate_name}' has no usable 'electrical_load' CSV "
+            f"Load '{federate_name}' has no usable 'electrical_load' "
             f"(got {electrical_load!r}). Standard load profiles are not "
             f"implemented yet."
         )
 
-    return f"/data/input/{electrical_load}"
+    container_path = f"/data/input/{electrical_load}"
+    if not profiles.is_bundle(data_input_path / electrical_load):
+        return container_path
+
+    name = profiles.profile_name(load_idx)
+    available = profiles.read_bundle(data_input_path / electrical_load)
+    if name not in available:
+        raise ValueError(
+            f"Load '{federate_name}' is placed on load {load_idx}, but "
+            f"'{electrical_load}' has no profile '{name}' for it. Every load a "
+            f"bundle's player is placed on needs its own profile there."
+        )
+    return f"{container_path}{profiles.SELECTOR}{name}"
+
+
+def _report_unused_profiles(
+    child, load_indices: list[int], data_input_path: Path
+) -> None:
+    """Print a bundle's profiles that no placed load plays.
+
+    Not an error: one bundle can serve several grids. But an unused profile
+    looks exactly like a mistyped load index, as an unclaimed load does.
+    """
+    source = str(child.data.get("electrical_load") or "").rstrip("/")
+    if not source or not profiles.is_bundle(data_input_path / source):
+        return
+    played = {profiles.profile_name(idx) for idx in load_indices}
+    unused = sorted(set(profiles.read_bundle(data_input_path / source)) - played)
+    if unused:
+        shown = ", ".join(unused[:10]) + (", ..." if len(unused) > 10 else "")
+        print(
+            f"  Note: '{child.identifier}' plays no profile of {len(unused)} in "
+            f"'{source}': {shown}."
+        )
 
 
 def _read_house_exogenous_data(
@@ -1759,7 +1795,14 @@ def _wire_child_instance(
     )
 
     if child_class == "load":
-        ts_path = _resolve_timeseries_path(child_data, child_fed_name)
+        if not instance_loads or len(instance_loads) != 1:
+            raise ValueError(
+                f"Load player '{child_fed_name}' must drive exactly one load, "
+                f"got {instance_loads!r}."
+            )
+        ts_path = _resolve_timeseries_path(
+            child_data, child_fed_name, instance_loads[0], ctx.data_input_path
+        )
         child_cmd += f" --timeseries {ts_path}"
 
     if child_class == "house":
@@ -1808,6 +1851,9 @@ def _wire_child(
         child_local_id, child_class, load_indices
     ):
         _wire_child_instance(ctx, child, fed_name, instance_id, instance_loads, parent)
+
+    if child_class == "load":
+        _report_unused_profiles(child, load_indices or [], ctx.data_input_path)
 
     return set(load_indices or [])
 

@@ -7,7 +7,7 @@ and subscribes to.
 """
 
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -151,12 +151,14 @@ def _generate(
     experiment_yaml: str,
     nets: dict[str, str],
     layouts: Iterable[str],
+    prepare: Callable[[Path], None] | None = None,
 ) -> Generated:
     """Run extract -> transform -> load for ``experiment_yaml`` in ``tmp_path``.
 
     ``nets`` maps each ``custom_metadata`` key the infdb stage would have
     written to that net's JSON (see ``_net_json``); ``layouts`` are the stub layout
-    files extract checks for under the data input path.
+    files extract checks for under the data input path. ``prepare`` may add
+    further input files to the data input directory it is given.
     """
     data_dir = tmp_path / "input"
     data_dir.mkdir()
@@ -170,6 +172,8 @@ def _generate(
             pd.DataFrame({"bus": [0]}).to_excel(data_dir / layout, index=False)
         else:
             (data_dir / layout).write_text("{}")
+    if prepare:
+        prepare(data_dir)
 
     # What the infdb stage writes for a local layout.
     (meta_store / "custom_metadata").mkdir(parents=True)
@@ -907,3 +911,85 @@ def test_several_root_grids_leave_the_ordering_slot_unclaimed(
         if fed["HELICS_config"].get("wait_for_current_time_update")
     }
     assert waiting == set()
+
+
+# ---------------------------------------------------------------------------
+# A profile per load (issue #74)
+# ---------------------------------------------------------------------------
+
+
+def _profile_workbook(loads: Iterable[int]) -> Callable[[Path], None]:
+    """Write ``profiles.xlsx`` with a ``load_<idx>`` column for each of ``loads``."""
+
+    def write(data_dir: Path) -> None:
+        timestamps = list(range(0, 86400 + 3600, 3600))
+        table = pd.DataFrame({f"load_{i}": [float(i)] * len(timestamps) for i in loads})
+        table.insert(0, "timestamp", timestamps)
+        with pd.ExcelWriter(data_dir / "profiles.xlsx") as writer:
+            table.to_excel(writer, sheet_name="active_load", index=False)
+
+    return write
+
+
+def _with_bundle(source: str) -> str:
+    return EXPERIMENT_YAML.replace(
+        'electrical_load: "load_profile.csv"', f'electrical_load: "{source}"'
+    )
+
+
+def test_each_player_plays_its_own_load_from_a_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    generated = _generate(
+        tmp_path,
+        monkeypatch,
+        _with_bundle("profiles.xlsx"),
+        nets={GRID_ID: _net_json(NUM_LOADS)},
+        layouts=["layout.xlsx"],
+        # Loads 4 and 6 belong to the houses, so their columns go unplayed.
+        prepare=_profile_workbook(range(NUM_LOADS)),
+    )
+
+    for idx in FILL_LOADS:
+        assert generated.command(f"{GRID_ID}.loadhouse_{idx}").endswith(
+            f"--timeseries /data/input/profiles.xlsx#load_{idx}"
+        )
+    assert "plays no profile of 2 in 'profiles.xlsx': load_4, load_6" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_placed_load_without_a_profile_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(ValueError, match="no profile 'load_5'"):
+        _generate(
+            tmp_path,
+            monkeypatch,
+            _with_bundle("profiles.xlsx"),
+            nets={GRID_ID: _net_json(NUM_LOADS)},
+            layouts=["layout.xlsx"],
+            prepare=_profile_workbook([0, 1, 2, 3, 7]),
+        )
+
+
+def test_a_short_profile_in_a_bundle_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def short_folder(data_dir: Path) -> None:
+        folder = data_dir / "profiles"
+        folder.mkdir()
+        for idx in FILL_LOADS:
+            end = 3600 if idx == 5 else 86400
+            rows = [{"timestamp": t, "base_load": 1.0} for t in range(0, end + 1, 3600)]
+            pd.DataFrame(rows).to_csv(folder / f"load_{idx}.csv", index=False)
+
+    with pytest.raises(ValueError, match="coverage"):
+        _generate(
+            tmp_path,
+            monkeypatch,
+            _with_bundle("profiles"),
+            nets={GRID_ID: _net_json(NUM_LOADS)},
+            layouts=["layout.xlsx"],
+            prepare=short_folder,
+        )

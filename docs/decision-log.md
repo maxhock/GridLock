@@ -214,6 +214,21 @@ Mapping every experiment to its basename broke `config/private/` (a883cb9).
 
 **Sources.** a883cb9.
 
+### D42: A load's profile comes from one file for all, a file per load, or a column per load
+
+**Decision.** A load player's `electrical_load` is a single `.csv`/`.feather` profile played on every load, a folder or `.zip` of `load_<idx>` files, or an `.xlsx`/`.h5`/`.npz` with an active and an optional reactive part holding one `load_<idx>` column each.
+One reader, `federates/house_player/src/profiles.py`, reads them all; composegen borrows it to check every profile before a run, and hands each player `<source>#load_<idx>`.
+
+**Why.** With one profile on every connection all household peaks coincide, which overstates the load at the transformer (issue #74).
+Profiles are keyed by load index, as nested grid files already are (`placement: filename`), so the assignment can be repeated from the experiment and its data alone.
+A single reader keeps composegen's checks and the players' playback from disagreeing; the checks refuse empty cells, missing or stray columns and short profiles, because a player would otherwise publish NaN or hold its last value (D34).
+Each process parses a source once before its player threads start, so thousands of players on one workbook share one copy.
+
+**Rejected.** Drawing a profile per household from statistics, as SurroGrid does: InfDB publishes no yearly electricity demand per load, so it needs a households and occupants source first (issue #87).
+Synthetic variation of one base profile by scaling and time shift, which is only as good as its model (issue #74).
+
+**Sources.** issue #74, issue #87, maintainer.
+
 ## Placement and HELICS keys
 
 ### D15: Anything that moves power is placed on a pandapower load index

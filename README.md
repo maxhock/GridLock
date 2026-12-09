@@ -20,7 +20,7 @@ Results are written to a time-series database and tagged with a timestamped scen
 | Class | Image | Role |
 |---|---|---|
 | `grid` | [`federates/grid`](federates/grid) | pandapower power flow; applies the loads it receives and publishes bus voltages; may itself hang off a load of a parent grid (MV/LV) |
-| `load` | [`federates/house_player`](federates/house_player) | replays an electrical load profile from CSV onto one or more grid loads |
+| `load` | [`federates/house_player`](federates/house_player) | replays an electrical load profile onto each grid load it is placed on: one profile for all, or one per load from a folder, zip, workbook, HDF5 or npz |
 | `house` | [`federates/house`](federates/house) | simulated building — thermal model, heat pump, AC, battery, PV (via [EnergySim](https://github.com/Hosseini97/EnergySim)) |
 | `hems` / `controller` | [`federates/controller`](federates/controller) | model-predictive home energy management; commands a house's battery |
 | `pv`, `battery` | [`federates/house`](federates/house) | declared as sub-federates of a house; their physics currently runs inside the house simulator |

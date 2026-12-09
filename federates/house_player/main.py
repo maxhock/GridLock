@@ -1,12 +1,15 @@
 """Main entry point for the load-player federate.
 
-A load player reads a timeseries CSV and publishes active/reactive power at
-each co-simulation time step via CST/HELICS.
+A load player replays one load's profile and publishes active/reactive power
+at each co-simulation time step via CST/HELICS.
 
 Usage:
     python main.py --scenario TestGridScenario \
-                   --federate_name lv-grid_91301_0.loadhouse_0 \
-                   --timeseries /data/input/building_timeseries.csv
+                   --federate_name local-grid.loadhouse_3 \
+                   --timeseries /data/input/profiles.xlsx#load_3
+
+``--timeseries`` is a single-profile file, played as it is, or a bundle and the
+load whose profile to play (see ``src/profiles.py``).
 
 Repeat ``--federate_name``/``--timeseries`` pairs to run several players in
 this one process, one thread each; composegen does that for the load players
@@ -21,12 +24,14 @@ import uuid
 from collections.abc import Callable
 from functools import partial
 
+import pandas as pd
 from src import shared_stores
-from src.load_player import LoadPlayerFederate, load_timeseries
+from src.load_player import LoadPlayerFederate
+from src.profiles import read_profile
 
 
 def parse_args() -> argparse.Namespace:
-    """Read the scenario, federate name and CSV path composegen put on the CLI."""
+    """Read the scenario, federate names and profile sources from the CLI."""
     parser = argparse.ArgumentParser(description="Load-player federate using CST")
     parser.add_argument(
         "--scenario",
@@ -46,7 +51,8 @@ def parse_args() -> argparse.Namespace:
         type=str,
         action="append",
         required=True,
-        help="Path to timeseries CSV file; one per --federate_name, in order",
+        help="Profile source, a file or <bundle>#load_<idx>; one per "
+        "--federate_name, in order",
     )
     args, _ = parser.parse_known_args()
     if len(args.federate_name) != len(args.timeseries):
@@ -73,15 +79,14 @@ def get_db_backends_from_env() -> tuple[str, str]:
 
 def run_load_player(
     federate_name: str,
-    timeseries_path: str,
+    timeseries: pd.DataFrame,
     scenario_name: str,
     use_meta_db: str,
     use_data_db: str,
     shared_core: tuple[str, int] | None = None,
 ) -> None:
     """Run one load player: CST's ``run()`` does create, loop, destroy."""
-    ts = load_timeseries(timeseries_path)
-    federate = LoadPlayerFederate(federate_name, ts, shared_core)
+    federate = LoadPlayerFederate(federate_name, timeseries, shared_core)
     federate.run(
         scenario_name,
         use_meta_db=use_meta_db,
@@ -119,9 +124,9 @@ def main(
     scenario_name: str | None = None,
     players: dict[str, str] | None = None,
 ) -> None:
-    """Run every load player, taking the names and CSV paths from the CLI unless given.
+    """Run every load player, taking the names and sources from the CLI unless given.
 
-    ``players`` maps each federate name to the CSV it plays.
+    ``players`` maps each federate name to the profile source it plays.
     """
     if scenario_name is None:
         args = parse_args()
@@ -138,19 +143,22 @@ def main(
     # The core name must be unique across containers, where every PID is 1.
     shared_core = (f"load-players-{uuid.uuid4().hex}", len(players))
     shared_stores.install()
+    # Read before any thread starts: a bundle is parsed once for every player
+    # that plays from it, instead of once per thread, all at the same time.
+    timeseries = {name: read_profile(source) for name, source in players.items()}
 
     run_concurrently(
         {
             federate_name: partial(
                 run_load_player,
                 federate_name,
-                timeseries_path,
+                timeseries[federate_name],
                 scenario_name,
                 use_meta_db,
                 use_data_db,
                 shared_core,
             )
-            for federate_name, timeseries_path in players.items()
+            for federate_name in players
         }
     )
 

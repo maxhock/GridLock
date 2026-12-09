@@ -12,6 +12,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy all files from build context (respects .dockerignore)
 COPY . .
+# The load player's own profile reader, so composegen checks every profile the
+# way the players will read it. It comes from the `house_player` build context
+# (docker-compose.preflight.yaml, test.sh).
+COPY --from=house_player src/profiles.py profiles.py
 
 # --- Test stage ---
 FROM base AS test

@@ -295,7 +295,11 @@ not from a federate's own name.
   puts on the command line, not by the federate name.
 - House exogenous datasets: composegen reads the CSV and stores its text in
   `custom_metadata/<house federate>`; the house materializes it at startup. Load-player
-  CSVs are the exception — they are passed as a `--timeseries` path.
+  profiles are the exception — they are passed as a `--timeseries` path, or
+  `<bundle>#load_<idx>` when the source holds one profile per load.
+  `federates/house_player/src/profiles.py` is the one reader of every profile format;
+  composegen gets it through a Compose build context (`additional_contexts`) and checks
+  every profile with it before a run, so keep it free of `src.` imports.
 - Results: written by CST into the timeseries DB, tagged with the run's own timestamped
   scenario name (`<name>_YYYYMMDD_HHMMSS`). There is no `data/output` export path any more.
 - Run provenance (git commit, experiment path, full experiment YAML) is merged into the
