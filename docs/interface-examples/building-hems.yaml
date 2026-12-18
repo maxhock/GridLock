@@ -1,0 +1,14 @@
+# A home energy management system: reads house and battery, asks the battery for a
+# power. Positive power is consumption.
+class: building-hems
+inputs:
+  - {name: house_load, type: double, unit: W}
+  - {name: house_reactive, type: double, unit: VAr}
+  - {name: indoor_temp, type: double, unit: C}
+  - {name: battery_power, type: double, unit: W}
+  - {name: battery_soc, type: double, unit: ""}
+  - {name: battery_max_charge, type: double, unit: W}
+  - {name: battery_max_discharge, type: double, unit: W}
+outputs:
+  - {name: request, type: double, unit: W, tolerance: 0.1}
+  - {name: state, type: string, record: true}

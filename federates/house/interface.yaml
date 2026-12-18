@@ -1,0 +1,10 @@
+# The house: tells the grid the power it draws on its load index, takes the control
+# from the HEMS and publishes its state as a record for the HEMS and the results.
+class: house
+inputs:
+  - {name: "load_{idx}/voltage", unit: pu, upstream: true}
+  - {name: control, type: string, unit: json}
+outputs:
+  - {name: "load_{idx}/active_power", unit: W, upstream: true}
+  - {name: "load_{idx}/reactive_power", unit: VAr, upstream: true}
+  - {name: state, type: string, unit: json, record: true}

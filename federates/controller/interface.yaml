@@ -1,0 +1,6 @@
+# The HEMS: reads the state of its house and answers with a control.
+class: controller
+inputs:
+  - {name: state, type: string, unit: json}
+outputs:
+  - {name: control, type: string, unit: json}

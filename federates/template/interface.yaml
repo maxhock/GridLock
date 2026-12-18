@@ -1,0 +1,12 @@
+# Example interface of the template federate. Every federate folder can carry one.
+# composegen reads it in place. Unit and tolerance go into the HELICS config, so the
+# federate needs no code for either. See composegen/interface.py for the full schema.
+class: template
+inputs:
+  # composegen connects it to the output of the same name on the neighbour federate
+  - {name: request, type: double, unit: W}
+outputs:
+  # a number in the iteration loop needs a tolerance, in the unit given here
+  - {name: power, type: double, unit: W, tolerance: 0.1}
+  # a results record: logged once per step, never read by another federate
+  - {name: state, type: string, record: true}

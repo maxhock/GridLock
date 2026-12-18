@@ -46,6 +46,12 @@ Exactly one method is mandatory:
 - **`create_federate()`** — optional. Call `super()` first, which reads the federation config from the CST metadata store and registers your publications and subscriptions, then do setup that needs those interfaces to exist. The grid does not override it at all; the template does, only to resolve its interface keys.
 - **`on_enter_executing_mode()`** — optional, but usually not. Publish an initial state at `t=0`, so the rest of the federation does not start from nothing. An unpublished `double` input reads as `0.0`, which no subscriber can tell apart from a real zero — so without this, whoever depends on you spends the first step simulating against a value it invented. The grid and the load player both do this.
 
+**Declare your interface.**
+Put an `interface.yaml` in the federate's folder (the template has an example).
+It lists each value you read and publish with a type and a unit.
+composegen reads it in place, connects each output to the input of the same name on the neighbour federate, refuses a link that the neighbour does not declare, and writes the unit into the HELICS config, so HELICS converts and you do not.
+Add a `tolerance` only to a number that goes through an iteration loop.
+
 **Do not construct your HELICS keys.**
 composegen derives key names from the experiment tree, not from a federate's own name, so a federate that builds `f"{self.federate_name}/active_power"` will register a key nobody publishes to.
 Discover them instead.

@@ -302,6 +302,28 @@ Auto-placing InfDB LV grids under an MV grid, left for later.
 
 **Sources.** b7add08, 6ac73c1, 0fc7ad8, issue #65, PR #66.
 
+### D42: A federate declares its interface once, and HELICS does the units and the tolerance
+
+**Decision.** A federate folder can carry an `interface.yaml` naming each value it reads and publishes, with a type, a unit and, for a number in the iteration loop, a tolerance.
+The tolerance is optional: a link without one sends every change, so a federate that does not iterate behaves as before.
+A file names no peer class, so the same battery works under any controller that declares the values it reads. A value may carry `{idx}` for one value per load index, and is marked `upstream` when it sits on the link to the grid the federate is placed on.
+The grid, house, load player and HEMS declare theirs, and composegen wires the load power, the voltage, the house `state` and the HEMS `control` from them.
+composegen reads it in place, connects an output to the input of the same name on the neighbour federate the experiment tree names, refuses a link that one side does not declare or whose units cannot convert, and registers the keys through CST's group API with `unit`, `only_transmit_on_change` and `tolerance`.
+HELICS then converts the unit and drops a change below the tolerance, so a federate needs no code for either.
+The tolerance is in the publisher's unit and the subscription gets only its own unit.
+
+**Why.** A value that crosses as JSON text cannot be converted or compared by HELICS, so every federate had to parse it and decide itself what counts as unchanged.
+Plain HELICS applies a publication's `tolerance` as the minimum change and converts units between publication and input; measured with a 0.1 W tolerance, 1500.05 W after 1500 W is not sent and 1500.5 W arrives as 1.5005 kW.
+CST already passes these options into the federate's HELICS config. Its schema declares `tolerance` as the int 0 and refuses a float, so one monkey patch in `composegen/monkeypatch.py` allows it, to go upstream as a CST issue.
+The interface file stays in the federate's folder, which is the idea the maintainer gave for composegen to check that the interfaces match.
+
+**Rejected.** A tolerance set in each federate's code from the file: it needs the file and a YAML reader in every image, and does what the HELICS config already does.
+A shared interface file copied into every image.
+A `from`/`to` class on every value: it ties a file to the classes known today, and the tree already says who the neighbours are.
+One `add_group` for publisher and subscriber: the subscriber would get the publisher's tolerance in its own unit.
+
+**Sources.** maintainer (meetings of 4 and 8 December), this PR.
+
 ## Grid physics
 
 ### D21: pandapower power flow
