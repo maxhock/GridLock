@@ -40,7 +40,9 @@ def test_prepare_aligned_timeseries_rejects_non_positive_target_step(tmp_path) -
     path = _write_csv(
         tmp_path,
         "hourly.csv",
-        "timestamp,base_load\n" "2024-01-01 00:00:00,100\n" "2024-01-01 01:00:00,200\n",
+        "timestamp,active_load\n"
+        "2024-01-01 00:00:00,100\n"
+        "2024-01-01 01:00:00,200\n",
     )
 
     with pytest.raises(ValueError, match="target_dt_seconds"):
@@ -48,7 +50,7 @@ def test_prepare_aligned_timeseries_rejects_non_positive_target_step(tmp_path) -
 
 
 def test_prepare_aligned_timeseries_requires_timestamp_column(tmp_path) -> None:
-    path = _write_csv(tmp_path, "no_timestamp.csv", "foo,base_load\n1,100\n2,200\n")
+    path = _write_csv(tmp_path, "no_timestamp.csv", "foo,active_load\n1,100\n2,200\n")
 
     with pytest.raises(ValueError, match="timestamp"):
         prepare_aligned_timeseries(path, 3600)
@@ -58,7 +60,7 @@ def test_prepare_aligned_timeseries_passes_through_on_matching_step(tmp_path) ->
     path = _write_csv(
         tmp_path,
         "hourly.csv",
-        "timestamp,base_load\n"
+        "timestamp,active_load\n"
         "2024-01-01 00:00:00,100\n"
         "2024-01-01 01:00:00,200\n"
         "2024-01-01 02:00:00,300\n",
@@ -78,7 +80,7 @@ def test_prepare_aligned_timeseries_downsamples_by_averaging(tmp_path) -> None:
     path = _write_csv(
         tmp_path,
         "hourly.csv",
-        "timestamp,base_load\n"
+        "timestamp,active_load\n"
         "2024-01-01 00:00:00,100\n"
         "2024-01-01 01:00:00,200\n"
         "2024-01-01 02:00:00,300\n"
@@ -93,14 +95,16 @@ def test_prepare_aligned_timeseries_downsamples_by_averaging(tmp_path) -> None:
     assert result.aligned_rows == 2
 
     aligned = pd.read_csv(result.path)
-    assert list(aligned["base_load"]) == [150.0, 350.0]
+    assert list(aligned["active_load"]) == [150.0, 350.0]
 
 
 def test_prepare_aligned_timeseries_upsamples_by_interpolating(tmp_path) -> None:
     path = _write_csv(
         tmp_path,
         "two_hourly.csv",
-        "timestamp,base_load\n" "2024-01-01 00:00:00,100\n" "2024-01-01 02:00:00,300\n",
+        "timestamp,active_load\n"
+        "2024-01-01 00:00:00,100\n"
+        "2024-01-01 02:00:00,300\n",
     )
 
     result = prepare_aligned_timeseries(path, 3600)
@@ -111,7 +115,7 @@ def test_prepare_aligned_timeseries_upsamples_by_interpolating(tmp_path) -> None
     assert result.aligned_rows == 3
 
     aligned = pd.read_csv(result.path)
-    assert list(aligned["base_load"]) == [100.0, 200.0, 300.0]
+    assert list(aligned["active_load"]) == [100.0, 200.0, 300.0]
 
 
 def test_write_csv_atomic_writes_readable_csv_and_no_leftover_tmp(tmp_path) -> None:

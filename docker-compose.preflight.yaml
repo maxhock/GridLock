@@ -146,6 +146,8 @@ services:
     build:
       context: ./composegen
       dockerfile: Dockerfile
+      additional_contexts:
+        house_player: ./federates/house_player
     # Write generated/docker-compose.yaml as the invoking user rather than
     # root, so it stays editable and removable without sudo.
     user: "${HOST_UID:-0}:${HOST_GID:-0}"

@@ -10,3 +10,7 @@ pandas==2.3.3
 openpyxl==3.1.5
 treelib==1.8.0
 cosim-toolbox==1.0.1
+# Read every load profile up front with the player's own reader
+# (federates/house_player/src/profiles.py): Feather and HDF5 besides Excel
+pyarrow==26.0.1
+tables==3.11.1

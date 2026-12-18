@@ -47,7 +47,7 @@ def lv_net() -> pp.pandapowerNet:
 def main() -> None:
     pp.to_json(mv_net(), str(INPUT / "mv_minimal_20kv.json"))
     pp.to_json(lv_net(), str(INPUT / "lv_minimal_20kv.json"))
-    rows = ["timestamp,base_load,reactive_power"]
+    rows = ["timestamp,active_load,reactive_load"]
     for i in range(STEPS + 1):  # one spare row past the end
         p = P_MAX_W * min(i, STEPS - 1) / (STEPS - 1)
         rows.append(f"{i * TIME_STEP_S},{p:.1f},{p * TAN_PHI:.1f}")

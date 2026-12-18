@@ -164,11 +164,23 @@ def test_validate_tree_load_rejects_heat_load_only(capsys) -> None:
     assert "not implemented" in capsys.readouterr().out
 
 
-def test_validate_tree_load_rejects_non_csv_electrical_load(capsys) -> None:
+def test_validate_tree_load_rejects_an_unsupported_format(capsys) -> None:
     with pytest.raises(ValueError, match="Configuration validation failed"):
-        validate_tree(_tree_with_root({"class": "load", "electrical_load": "H25"}))
+        validate_tree(_tree_with_root({"class": "load", "electrical_load": "x.json"}))
 
-    assert "Standard load" in capsys.readouterr().out
+    assert "unsupported suffix '.json'" in capsys.readouterr().out
+
+
+def test_a_standard_load_profile_name_is_refused(tmp_path: Path, capsys) -> None:
+    # Without a suffix the name could be a folder of profiles, so it is refused
+    # where the files are looked for, still naming standard load profiles.
+    tree = _tree_with_root({"class": "load", "electrical_load": "H25"})
+    cfg = process_general_config({"end_time": 3600, "time_step": 900})
+
+    with pytest.raises(ValueError, match="coverage"):
+        validate_timeseries_coverage(tree, cfg, tmp_path)
+
+    assert "Standard load profile names" in capsys.readouterr().out
 
 
 def test_validate_tree_load_with_csv_is_valid() -> None:
@@ -443,7 +455,7 @@ def test_validate_tree_collects_every_error_before_raising(capsys) -> None:
 def _player_covering(tmp_path: Path, seconds: int) -> Tree:
     """A load player whose CSV runs from 0 to ``seconds`` in 900 s rows."""
     rows = "\n".join(f"{t},1000.0,0.0" for t in range(0, seconds + 1, 900))
-    (tmp_path / "profile.csv").write_text(f"timestamp,power,reactive\n{rows}\n")
+    (tmp_path / "profile.csv").write_text(f"timestamp,active_load,reactive\n{rows}\n")
     return _tree_with_root({"class": "load", "electrical_load": "profile.csv"})
 
 
@@ -715,9 +727,11 @@ def test_resolve_load_placement_returns_resolved_indices() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_expand_child_instances_keeps_load_player_as_one_instance() -> None:
+def test_expand_child_instances_splits_load_player_per_load_index() -> None:
     assert _expand_child_instances("loadhouse_0", "load", [0, 1, 2]) == [
-        ("loadhouse_0", [0, 1, 2])
+        ("loadhouse_0", [0]),
+        ("loadhouse_1", [1]),
+        ("loadhouse_2", [2]),
     ]
 
 

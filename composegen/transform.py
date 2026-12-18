@@ -14,6 +14,7 @@ from typing import Any, Literal
 from omegaconf import DictConfig, OmegaConf
 from treelib import Tree
 
+import profiles
 from extract import ExtractedConfig
 from run_window import resolve_run_window
 
@@ -500,12 +501,12 @@ def validate_tree(tree: Tree) -> None:
                     f"an 'electrical_load' CSV."
                 )
 
-            elif not str(electrical_load).endswith(".csv"):
+            elif shape_error := profiles.source_shape_error(str(electrical_load)):
                 validation_errors.append(
                     f"[Load] Node '{node.tag}' ({node.identifier}) requests "
-                    f"electrical_load '{electrical_load}'. Standard load "
-                    f"profiles are not implemented yet; give it a CSV file in "
-                    f"the data input directory."
+                    f"electrical_load '{electrical_load}': {shape_error}. Give it "
+                    f"a profile file, or a bundle of one profile per load, in the "
+                    f"data input directory."
                 )
 
         elif node_class == "house":
@@ -602,21 +603,23 @@ def validate_timeseries_coverage(
     time_step = float(general_cfg["time_step"])
     validation_errors: list[str] = []
 
-    fields_by_class = {
-        "load": ("electrical_load", "heat_load"),
-        "house": ("exogenous_data",),
-    }
-
     for node in tree.all_nodes():
         data = node.data
-        fields = fields_by_class.get(data.get("class"))
-        if not fields:
+        node_class = data.get("class")
+        if node_class == "load" and data.get("electrical_load"):
+            validation_errors.extend(
+                _profile_coverage_errors(
+                    node, data_input_path, duration, start_time, end_time
+                )
+            )
+            continue
+        if node_class != "house":
             continue
 
         margin = _forecast_margin_seconds(tree, node, time_step)
         required = duration + margin
 
-        for field in fields:
+        for field in ("exogenous_data",):
             csv_name = data.get(field)
             if not csv_name or not str(csv_name).endswith(".csv"):
                 continue
@@ -667,6 +670,52 @@ def validate_timeseries_coverage(
             print(f" - {error}")
 
         raise ValueError("Timeseries coverage validation failed.")
+
+
+def _profile_coverage_errors(
+    node, data_input_path: Path, duration: float, start_time: Any, end_time: Any
+) -> list[str]:
+    """Every profile of a load node's ``electrical_load`` has to cover the run.
+
+    A bundle is checked profile by profile, through the reader the load players
+    use, so a short or ragged column fails here rather than at its player.
+    Which profile each load plays is only known once placement is resolved in
+    ``load.py``, which checks that every placed load has one.
+    """
+    source_name = str(node.data["electrical_load"])
+    label = f"[Timeseries] Node '{node.tag}' ({node.identifier})"
+    source = data_input_path / source_name
+
+    if not source.exists():
+        return [
+            f"{label}: 'electrical_load' '{source}' not found. Standard load "
+            f"profile names such as H0 are not implemented; give it a file."
+        ]
+
+    try:
+        if profiles.is_bundle(source):
+            by_name = profiles.read_bundle(source)
+        else:
+            by_name = {source_name: profiles.read_profile(str(source))}
+    except (ValueError, OSError) as exc:
+        return [f"{label}: {exc}"]
+
+    short = {
+        name: covered
+        for name, profile in by_name.items()
+        if (covered := profiles.covered_seconds(profile)) < duration
+    }
+    if not short:
+        return []
+
+    listed = [f"{name} ({covered:.0f}s)" for name, covered in short.items()]
+    shown = ", ".join(listed[:10]) + (", ..." if len(listed) > 10 else "")
+    return [
+        f"{label}: {len(short)} profile(s) in '{source_name}' end before the "
+        f"{duration:.0f}s the experiment runs (start_time={start_time}, "
+        f"end_time={end_time}): {shown}. Provide longer timeseries or shorten "
+        f"the experiment duration."
+    ]
 
 
 def process_general_config(general_cfg: dict) -> dict:
