@@ -12,6 +12,7 @@ from reinforce import (
     State,
     UnresolvedViolation,
     _loop,
+    _reinforce_station_voltage,
     as_records,
     needs_reinforcement,
     reinforce,
@@ -75,6 +76,8 @@ def test_settings_parse_reads_every_key() -> None:
         "max_loading_percent=80,voltage_band=wide,earthwork=urban,max_iterations=5",
         "max_loading_percent=80,voltage_band=flat,earthwork=moon,max_iterations=5",
         "max_loading_percent=0,voltage_band=flat,earthwork=urban,max_iterations=5",
+        "max_loading_percent=nan,voltage_band=flat,earthwork=urban,max_iterations=5",
+        "max_loading_percent=inf,voltage_band=flat,earthwork=urban,max_iterations=5",
         "max_loading_percent=80,voltage_band=flat,earthwork=urban,max_iterations=5,x=1",
     ],
 )
@@ -213,6 +216,62 @@ def test_short_feeder_reinforces_its_path() -> None:
 
     assert measures and all(m.action != "split_feeder" for m in measures)
     assert not needs_reinforcement(net, SETTINGS)
+
+
+def test_feeder_through_a_closed_switch_is_reinforced_around_it() -> None:
+    # Two thirds of the way lands on the head, so the path is reinforced; one
+    # hop of it is a busbar coupler, which has no cable to reinforce.
+    net = pp.create_empty_network()
+    mv, busbar, head, coupled, end = (
+        pp.create_bus(net, kv) for kv in (20.0, 0.4, 0.4, 0.4, 0.4)
+    )
+    pp.create_ext_grid(net, mv)
+    pp.create_transformer(net, mv, busbar, "0.63 MVA 20/0.4 kV")
+    pp.create_line(net, busbar, head, 0.45, "NAYY 4x50 SE")
+    pp.create_switch(net, head, coupled, et="b", closed=True)
+    pp.create_line(net, coupled, end, 0.15, "NAYY 4x50 SE")
+    pp.create_load(net, end, p_mw=0.06)
+    pp.runpp(net)
+    assert not voltage_violations(net, SETTINGS).empty
+
+    measures, _ = run(net)
+
+    assert measures and all(m.action != "split_feeder" for m in measures)
+    assert {m.index for m in measures if m.element == "line"} <= set(net.line.index)
+    assert not needs_reinforcement(net, SETTINGS)
+
+
+def test_mv_feeder_without_a_split_point_reinforces_its_path() -> None:
+    # Only the first bus has a load, so nothing from two thirds of the way on
+    # may be split at; eDisGo splits MV feeders only where there is switchgear.
+    net = pp.create_empty_network()
+    hv, busbar, loaded, middle, end = (
+        pp.create_bus(net, kv) for kv in (110.0, 20.0, 20.0, 20.0, 20.0)
+    )
+    pp.create_ext_grid(net, hv)
+    pp.create_transformer(net, hv, busbar, "40 MVA 110/20 kV")
+    for a, b in ((busbar, loaded), (loaded, middle), (middle, end)):
+        pp.create_line(net, a, b, 4.0, "NA2XS2Y 1x95 RM/25 12/20 kV")
+    pp.create_load(net, loaded, p_mw=8.0)
+    pp.runpp(net)
+    assert end in voltage_violations(net, SETTINGS).index
+
+    measures, _ = run(net)
+
+    assert measures and all(m.action != "split_feeder" for m in measures)
+    assert not needs_reinforcement(net, SETTINGS)
+
+
+def test_station_that_started_non_standard_grows_its_standard_transformer() -> None:
+    net = lv_net(feeder_buses=0, p_mw=0.0, trafo="0.25 MVA 20/0.4 kV")
+
+    first = _reinforce_station_voltage(net, 1, 0.02, time=0)
+    second = _reinforce_station_voltage(net, 1, 0.02, time=900)
+
+    assert first.index == second.index
+    assert len(net.trafo) == 2
+    assert net.trafo.at[first.index, "std_type"] == "0.63 MVA 20/0.4 kV"
+    assert net.trafo.at[first.index, "parallel"] == 2
 
 
 def test_loop_refuses_to_run_forever() -> None:

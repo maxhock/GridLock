@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import os
 import pandas as pd
 from datetime import datetime
@@ -129,9 +130,13 @@ def _reinforcement_errors(node) -> list[str]:
     if (
         isinstance(loading, bool)
         or not isinstance(loading, (int, float))
+        # YAML's .nan and .inf are floats; a NaN limit is never exceeded.
+        or not math.isfinite(loading)
         or loading <= 0
     ):
-        errors.append(f"{where}: 'max_loading_percent' must be a number above 0.")
+        errors.append(
+            f"{where}: 'max_loading_percent' must be a finite number above 0."
+        )
     iterations = block.get("max_iterations", 20)
     if (
         isinstance(iterations, bool)

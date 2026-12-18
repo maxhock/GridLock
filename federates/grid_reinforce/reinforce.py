@@ -104,6 +104,14 @@ class Settings:
             earthwork=pairs["earthwork"],
             max_iterations=int(pairs["max_iterations"]),
         )
+        if not math.isfinite(settings.max_loading_percent) or (
+            settings.max_loading_percent <= 0
+        ):
+            # NaN compares false with everything, so no line would ever count
+            # as overloaded and reinforcement would silently stop.
+            raise ValueError(
+                f"max_loading_percent must be a finite number above 0: {spec!r}"
+            )
         if settings.voltage_band not in VOLTAGE_BANDS:
             raise ValueError(f"voltage_band must be one of {VOLTAGE_BANDS}: {spec!r}")
         if settings.earthwork not in EARTHWORKS:
@@ -523,8 +531,11 @@ def _reinforce_station_voltage(
     trafos = net.trafo.index[
         (net.trafo["lv_bus"] == busbar) & net.trafo["in_service"].astype(bool)
     ]
-    idx = int(trafos[0])
-    std_type = _standard_trafo(net, idx)
+    std_type = _standard_trafo(net, int(trafos[0]))
+    # A station that started non-standard got a standard transformer beside
+    # it the first time; later rounds add to that one rather than another row.
+    standard = [i for i in trafos if net.trafo.at[i, "std_type"] == std_type]
+    idx = int(standard[0]) if standard else int(trafos[0])
     if net.trafo.at[idx, "std_type"] == std_type:
         net.trafo.at[idx, "parallel"] = int(net.trafo.at[idx, "parallel"]) + 1
     else:
@@ -553,12 +564,22 @@ def _reinforce_station_voltage(
     )
 
 
-def _edge_line(graph: nx.MultiGraph, u: int, v: int) -> int:
-    """The line joining two adjacent buses on a path (a switch has no cost)."""
+def _hop_line(graph: nx.MultiGraph, u: int, v: int) -> int | None:
+    """The line joining two adjacent buses on a path, or None for a switch.
+
+    The path graph includes closed bus-bus switches, since a feeder runs on
+    through a busbar coupler; such a hop has no cable to reinforce or move.
+    """
     for key in graph.get_edge_data(u, v):
         if key[0] == "line":
             return int(key[1])
-    raise ValueError(f"Buses {u} and {v} are joined only by a switch.")
+    return None
+
+
+def _path_lines(graph: nx.MultiGraph, path: list[int]) -> list[int]:
+    """Every line on a path, skipping the hops that are only a switch."""
+    hops = (_hop_line(graph, u, v) for u, v in zip(path[:-1], path[1:]))
+    return [line for line in hops if line is not None]
 
 
 def _is_disconnect_point(net: pp.pandapowerNet, bus: int, level: str) -> bool:
@@ -572,6 +593,36 @@ def _is_disconnect_point(net: pp.pandapowerNet, bus: int, level: str) -> bool:
     if level != "mv":
         return True
     return bool((net.trafo["hv_bus"] == bus).any() or (net.load["bus"] == bus).any())
+
+
+def _split_point(
+    net: pp.pandapowerNet,
+    graph: nx.MultiGraph,
+    path: list[int],
+    lengths: dict[int, float],
+    critical: int,
+    level: str,
+) -> int | None:
+    """Where eDisGo's rule splits the feeder, or None if it cannot.
+
+    The first bus at two thirds of the distance to the critical bus, moved on
+    along the path to the first one that may be split at and is reached by a
+    line, since a switch hop has no cable to reroute. None, and the path is
+    reinforced instead, when that bus is the feeder's head, which already
+    hangs off the station, or when the search runs off the path's end.
+    """
+    start = next(
+        i for i, n in enumerate(path) if lengths[n] >= lengths[critical] * 2 / 3
+    )
+    if start <= 1:
+        return None
+    for position in range(start, len(path)):
+        bus = path[position]
+        if _is_disconnect_point(net, bus, level) and (
+            _hop_line(graph, path[position - 1], bus) is not None
+        ):
+            return bus
+    return None
 
 
 def _split_feeder(
@@ -591,7 +642,12 @@ def _split_feeder(
     the station busbar, given the path's length and the standard type.
     """
     predecessor = path[path.index(node_2_3) - 1]
-    idx = _edge_line(_line_graph(net), predecessor, node_2_3)
+    idx = _hop_line(_line_graph(net), predecessor, node_2_3)
+    if idx is None:
+        raise ValueError(
+            f"Feeder split at bus {node_2_3}: it is reached through a switch, "
+            f"which _split_point must not choose."
+        )
     end = "from_bus" if net.line.at[idx, "from_bus"] == predecessor else "to_bus"
     net.line.at[idx, end] = station
     net.line.at[idx, "length_km"] = lengths[node_2_3]
@@ -632,7 +688,7 @@ def _reinforce_path(
     it gets one more parallel line of its own type.
     """
     graph = _line_graph(net)
-    lines = [_edge_line(graph, u, v) for u, v in zip(path[:-1], path[1:])]
+    lines = _path_lines(graph, path)
     current = net.res_line.loc[lines, "i_ka"].abs().fillna(0.0)
     if float(current.sum()) == 0.0:
         current[:] = 1.0
@@ -727,17 +783,12 @@ def _reinforce_feeders(
             feeders[key] = int(bus)
 
     measures: list[Measure] = []
-    for (station, head), bus in feeders.items():
+    for (station, _), bus in feeders.items():
         path = paths[bus]
         lengths = {n: float(lengths_from[n]) for n in path}
-        node_2_3 = next(n for n in path if lengths[n] >= lengths[bus] * 2 / 3)
-        while not _is_disconnect_point(net, node_2_3, level):
-            position = path.index(node_2_3)
-            if position + 1 == len(path):
-                break
-            node_2_3 = path[position + 1]
+        node_2_3 = _split_point(net, graph, path, lengths, bus, level)
         deviation = float(critical.at[bus, "deviation"])
-        if node_2_3 not in (station, head):
+        if node_2_3 is not None:
             measures.append(
                 _split_feeder(
                     net,

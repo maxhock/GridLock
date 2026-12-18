@@ -23,7 +23,7 @@ Each of these loops stops after `max_iterations` rounds; if a limit is still vio
 | Any other line overloaded | replaced by as many parallel standard lines as carry its load |
 | Station busbar voltage out of band | one more standard transformer |
 | Feeder voltage out of band | the line into the bus at 2/3 of the way to the farthest critical bus is reattached to the station busbar as a standard line over the whole distance |
-| ... and that bus is the feeder's first | lines on the path are reinforced one at a time, best R·I gain per kEUR first, until half the excess drop is gone; the next round takes the rest |
+| ... and that bus is the feeder's first, or no bus from there to the end may be split at | lines on the path are reinforced one at a time, best R·I gain per kEUR first, until half the excess drop is gone; the next round takes the rest |
 
 Standard equipment is eDisGo's, as pandapower standard types: `NAYY 4x150 SE` in LV, `NA2XS2Y 1x240 RM/25 12/20 kV` at 20 kV and `NA2XS2Y 1x185 RM/25 6/10 kV` at 10 kV, `0.63 MVA 20/0.4 kV` or `0.63 MVA 10/0.4 kV` for MV/LV stations, and `40 MVA 110/20 kV` or `40 MVA 110/10 kV` for HV/MV.
 A level outside this catalogue fails the run when it first needs reinforcing.
@@ -46,6 +46,7 @@ Earthwork is paid once per line; a second cable in the same trench costs only th
 - **MV feeders split at stations or loads.**
   eDisGo splits MV feeders only at LV stations.
   GridLock's MV nets often stand in for a station with a load, so a load bus counts too.
+  A closed bus-bus switch on a feeder, such as a busbar coupler, is crossed but never reinforced or rerouted, since there is no cable in it.
 - Three-winding transformers, impedances and HV buses are not checked; nor is N-1.
 
 ### Limits of reacting during the run
