@@ -8,7 +8,7 @@ import interface
 import load
 import monkeypatch
 
-SENDER = {
+SENDER: dict[str, Any] = {
     "class": "battery",
     "inputs": [{"name": "request", "unit": "W"}],
     "outputs": [
@@ -17,7 +17,7 @@ SENDER = {
         {"name": "state", "type": "string", "record": True},
     ],
 }
-RECEIVER = {
+RECEIVER: dict[str, Any] = {
     "class": "hems",
     "inputs": [
         {"name": "power", "unit": "kW"},
