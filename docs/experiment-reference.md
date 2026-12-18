@@ -327,6 +327,11 @@ Federates never build these themselves — they discover them from the CST feder
 | `state` | string, JSON | a house | `local-grid/house_4/state` |
 | `control` | string, JSON | a HEMS | `local-grid/house_4/hems_0/control` |
 
+The topics, types and units in this table come from each federate's `federates/<image>/interface.yaml`.
+composegen refuses a pair whose interfaces do not fit, for instance a unit that cannot convert.
+Only a link in an iteration loop gets a `tolerance`; the shipped interfaces set none.
+The schema is in `composegen/interface.py`.
+
 Every grid publishes what its slack draws from upstream: the sum of `res_ext_grid.p_mw` / `q_mvar`, positive = drawn, losses inside the grid included.
 A nested grid publishes it on its parent's `load_<idx>` keys (see [Coupling contract](#coupling-contract)); the root grid publishes it on the bare keys above, which nothing in the federation subscribes to and which exist to be recorded.
 

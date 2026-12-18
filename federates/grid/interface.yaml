@@ -1,0 +1,12 @@
+# The grid: reads the power of whatever sits on each of its load indices, answers with the
+# voltage there. Positive power is consumption. A grid under another grid is a load on it
+# and declares that side too (`upstream`), the same keys a house has.
+class: grid
+inputs:
+  - {name: "load_{idx}/active_power", unit: W}
+  - {name: "load_{idx}/reactive_power", unit: VAr}
+  - {name: "load_{idx}/voltage", unit: pu, upstream: true}
+outputs:
+  - {name: "load_{idx}/voltage", unit: pu}
+  - {name: "load_{idx}/active_power", unit: W, upstream: true}
+  - {name: "load_{idx}/reactive_power", unit: VAr, upstream: true}

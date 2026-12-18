@@ -9,6 +9,7 @@ from pathlib import Path
 
 import cosim_toolbox as env
 from cosim_toolbox.sims import DockerRunner, FederateConfig
+from cosim_toolbox.sims.helicsConfig import HelicsMsg
 from cosim_toolbox.dbms import create_metadata_manager
 
 # The broker's Compose service name. Federates reach it through Compose's own
@@ -325,8 +326,26 @@ def _federate_docker(self, address: int = 0) -> None:
     self.helics.config("broker_address", BROKER_SERVICE)
 
 
+def _allow_float_tolerance() -> None:
+    """Let a publication or input carry a float `tolerance`.
+
+    HELICS reads `tolerance` and `only_transmit_on_change` from a publication's JSON
+    config. The tolerance is the smallest change worth sending, in the publisher's unit.
+    CST declares its default as the int 0 and refuses any other type, so 0.1 W cannot be
+    written. The four schema dicts are copies of one dict, so each is patched.
+    """
+    for attrs in (
+        HelicsMsg._var_attr,
+        HelicsMsg._pub_var,
+        HelicsMsg._sub_var,
+        HelicsMsg._inp_var,
+    ):
+        attrs["tolerance"] = 0.0
+
+
 def apply_monkeypatches() -> None:
-    """Apply monkey patches to CST DockerRunner and FederateConfig."""
+    """Apply monkey patches to CST DockerRunner, FederateConfig and HelicsMsg."""
+    _allow_float_tolerance()
     DockerRunner._service = staticmethod(_service)
     DockerRunner.define_yaml = staticmethod(define_yaml)
     FederateConfig.docker = _federate_docker
