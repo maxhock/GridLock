@@ -366,6 +366,8 @@ Federates publish what they actually draw, so a ZIP share applies voltage depend
 Measures are permanent for the run, each grid federate reinforces only its own net, and the reinforced net with every violation, measure and cost is stored per run in `custom_metadata/<scenario>__<federate>__reinforced`, keyed like the run's timeseries.
 Its published loading and voltage metrics are taken before the step's measures, since afterwards they would always sit within the limits.
 MV voltage limits are relative to the feeding busbar rather than absolute.
+With `voltage_band: flat`, where the busbar has an absolute band too, an HV/MV busbar out of band gets another transformer before any MV feeder measure.
+The whole sequence repeats until no limit is broken, and the run fails rather than publish a net that still violates one.
 
 **Why.** Nothing checked loading or voltage limits, so a run with an overloaded feeder completed without a word, and studies with more PV, heat pumps or EV charging need to know what has to be expanded and at what cost (issue #83).
 Pandapower's own tooling offers only `runpm_tnep`, a Julia-backed optimisation over candidate lines at a single operating point, and the automated planning of its developers is the separate pandapower Pro; eDisGo implements the measures German DSOs use, with a published catalogue and costs, but on PyPSA and under AGPL-3.0, so its rules are reimplemented on pandapower rather than imported.

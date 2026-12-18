@@ -6,6 +6,7 @@ import pandapower as pp
 import pytest
 
 import main
+import reinforce as rules
 from reinforce import (
     Measure,
     Settings,
@@ -13,6 +14,7 @@ from reinforce import (
     UnresolvedViolation,
     _loop,
     _reinforce_station_voltage,
+    _standard_trafo,
     as_records,
     needs_reinforcement,
     reinforce,
@@ -272,6 +274,68 @@ def test_station_that_started_non_standard_grows_its_standard_transformer() -> N
     assert len(net.trafo) == 2
     assert net.trafo.at[first.index, "std_type"] == "0.63 MVA 20/0.4 kV"
     assert net.trafo.at[first.index, "parallel"] == 2
+
+
+def test_standard_transformer_must_match_the_windings() -> None:
+    net = lv_net(feeder_buses=0, p_mw=0.0)
+    assert _standard_trafo(net, 0) == "0.63 MVA 20/0.4 kV"
+    net.trafo.at[0, "vn_lv_kv"] = 0.69
+    with pytest.raises(ValueError, match="20.0/0.69 kV"):
+        _standard_trafo(net, 0)
+
+
+def test_bus_of_an_out_of_service_slack_is_still_checked() -> None:
+    net = lv_net(feeder_buses=4, length_km=0.15, p_mw=0.06)
+    end = int(net.load.at[0, "bus"])
+    pp.create_ext_grid(net, end, in_service=False)
+    pp.runpp(net)
+
+    assert end in voltage_violations(net, SETTINGS).index
+
+
+def test_split_feeder_takes_its_line_switch_along() -> None:
+    net = lv_net(feeder_buses=4, length_km=0.15, p_mw=0.06)
+    # The line into the bus at 0.45 km is the one the split moves.
+    switch = pp.create_switch(net, 3, 2, et="l", closed=True)
+
+    measures, _ = run(net)
+
+    (split,) = [m for m in measures if m.action == "split_feeder"]
+    assert split.index == 2
+    line = net.line.loc[2]
+    assert net.switch.at[switch, "bus"] in (line.from_bus, line.to_bus)
+    assert net.switch.at[switch, "bus"] == 1
+
+
+def test_flat_band_fixes_the_hv_mv_busbar_at_its_transformer() -> None:
+    # The upstream grid already sits low, so the HV/MV transformer's drop
+    # takes its busbar below 0.9 pu with no cable at fault.
+    net = pp.create_empty_network()
+    hv, busbar, mv = (pp.create_bus(net, kv) for kv in (110.0, 20.0, 20.0))
+    pp.create_ext_grid(net, hv, vm_pu=0.93)
+    pp.create_transformer(net, hv, busbar, "40 MVA 110/20 kV")
+    pp.create_line(net, busbar, mv, 0.2, "NA2XS2Y 1x240 RM/25 12/20 kV")
+    pp.create_load(net, busbar, p_mw=20.0, q_mvar=8.0)
+    pp.create_load(net, mv, p_mw=1.0)
+    pp.runpp(net)
+    flat = Settings(100.0, "flat", "rural", 20)
+    violations = voltage_violations(net, flat)
+    assert violations.at[busbar, "level"] == "hv_mv_station"
+
+    measures, _ = run(net, flat)
+
+    assert measures and all(m.element == "trafo" for m in measures)
+    assert not needs_reinforcement(net, flat)
+
+
+def test_reinforce_never_returns_a_net_that_still_violates(mocker) -> None:
+    # Stands in for a last overload pass that breaks a voltage limit the
+    # voltage passes had met: the passes see nothing, the net still violates.
+    net = lv_net(feeder_buses=4, length_km=0.15, p_mw=0.06)
+    mocker.patch.object(rules, "_has_voltage_issue", return_value=False)
+
+    with pytest.raises(UnresolvedViolation, match="kept undoing each other"):
+        run(net, Settings(100.0, "split", "rural", 3))
 
 
 def test_loop_refuses_to_run_forever() -> None:

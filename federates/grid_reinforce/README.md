@@ -12,6 +12,7 @@ Children therefore always see the voltages of the grid as it now stands, and the
 
 The rules are those of [eDisGo](https://github.com/openego/eDisGo) (`flex_opt/reinforce_grid.py`, `reinforce_measures.py`), reimplemented on pandapower's tables in `reinforce.py`; eDisGo itself is AGPL-3.0 and built on PyPSA, so none of its code is used.
 The order is eDisGo's: overloading, then voltage issues in MV, at the MV/LV station busbars and in LV, then overloading once more.
+That last overload pass can break a voltage limit already met, so the whole sequence repeats until no limit is broken, at most `max_iterations` times; the run fails rather than publish a net that still violates one.
 Each of these loops stops after `max_iterations` rounds; if a limit is still violated the run fails and names the elements.
 
 | Problem | Measure |
@@ -21,12 +22,13 @@ Each of these loops stops after `max_iterations` rounds; if a limit is still vio
 | Standard line overloaded | parallel standard lines, `ceil(overload × parallel)` |
 | Single non-standard cable overloaded by less than 2× | one parallel cable of its own type |
 | Any other line overloaded | replaced by as many parallel standard lines as carry its load |
-| Station busbar voltage out of band | one more standard transformer |
+| Station busbar voltage out of band | one more standard transformer, added to a standard one already there |
+| HV/MV busbar out of band (`voltage_band: flat` only) | the same, before any MV feeder measure, since no cable can move the busbar every feeder starts at |
 | Feeder voltage out of band | the line into the bus at 2/3 of the way to the farthest critical bus is reattached to the station busbar as a standard line over the whole distance |
 | ... and that bus is the feeder's first, or no bus from there to the end may be split at | lines on the path are reinforced one at a time, best R·I gain per kEUR first, until half the excess drop is gone; the next round takes the rest |
 
 Standard equipment is eDisGo's, as pandapower standard types: `NAYY 4x150 SE` in LV, `NA2XS2Y 1x240 RM/25 12/20 kV` at 20 kV and `NA2XS2Y 1x185 RM/25 6/10 kV` at 10 kV, `0.63 MVA 20/0.4 kV` or `0.63 MVA 10/0.4 kV` for MV/LV stations, and `40 MVA 110/20 kV` or `40 MVA 110/10 kV` for HV/MV.
-A level outside this catalogue fails the run when it first needs reinforcing.
+A transformer is only matched to a catalogue type with the same rated windings (within 1 %), and a level or winding pair outside this catalogue fails the run when it first needs reinforcing: a 20/0.69 kV unit replaced by a 20/0.4 kV one would change the turns ratio between buses that keep their voltages.
 
 Costs are eDisGo's, in kEUR: cable 9 per km in LV and 20 in MV, cable with earthwork 60 / 100 per km in LV and 80 / 140 in MV (rural / urban), 10 per MV/LV and 1000 per HV/MV transformer.
 Earthwork is paid once per line; a second cable in the same trench costs only the cable.
@@ -47,6 +49,7 @@ Earthwork is paid once per line; a second cable in the same trench costs only th
   eDisGo splits MV feeders only at LV stations.
   GridLock's MV nets often stand in for a station with a load, so a load bus counts too.
   A closed bus-bus switch on a feeder, such as a busbar coupler, is crossed but never reinforced or rerouted, since there is no cable in it.
+  A line switch at the end a split moves goes along to the station busbar.
 - Three-winding transformers, impedances and HV buses are not checked; nor is N-1.
 
 ### Limits of reacting during the run

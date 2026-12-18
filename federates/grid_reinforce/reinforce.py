@@ -40,6 +40,10 @@ _STANDARD_MV_LINE = {
     20: "NA2XS2Y 1x240 RM/25 12/20 kV",
 }
 # eDisGo: mv_lv_transformer 630 kVA, hv_mv_transformer 40 MVA.
+# Rated windings closer than this count as the catalogue's; 0.42 kV against
+# 0.4 kV is a 5 % different turns ratio and does not.
+_WINDING_TOLERANCE = 0.01
+
 _STANDARD_TRAFO = {
     (10, 0.4): "0.63 MVA 10/0.4 kV",
     (20, 0.4): "0.63 MVA 20/0.4 kV",
@@ -205,16 +209,23 @@ def _standard_line(net: pp.pandapowerNet, idx: int) -> str:
 
 
 def _standard_trafo(net: pp.pandapowerNet, idx: int) -> str:
-    hv = round(float(net.trafo.at[idx, "vn_hv_kv"]))
-    lv_kv = float(net.trafo.at[idx, "vn_lv_kv"])
-    lv: float = 0.4 if lv_kv <= _LV_KV_MAX else round(lv_kv)
-    standard = _STANDARD_TRAFO.get((hv, lv))
-    if standard is None:
-        raise ValueError(
-            f"No standard transformer for trafo {idx} ({hv}/{lv} kV); the "
-            f"catalogue has {sorted(_STANDARD_TRAFO)}."
-        )
-    return standard
+    """The catalogue transformer with this one's rated winding voltages.
+
+    The windings must match, not just the voltage level: a 20/0.69 kV unit
+    replaced by, or paralleled with, a 20/0.4 kV one would change the turns
+    ratio between buses that keep their rated voltages.
+    """
+    hv = float(net.trafo.at[idx, "vn_hv_kv"])
+    lv = float(net.trafo.at[idx, "vn_lv_kv"])
+    for (std_hv, std_lv), standard in _STANDARD_TRAFO.items():
+        if math.isclose(hv, std_hv, rel_tol=_WINDING_TOLERANCE) and math.isclose(
+            lv, std_lv, rel_tol=_WINDING_TOLERANCE
+        ):
+            return standard
+    raise ValueError(
+        f"No standard transformer for trafo {idx} ({hv}/{lv} kV); the "
+        f"catalogue has {sorted(_STANDARD_TRAFO)} kV."
+    )
 
 
 def _trafo_level(net: pp.pandapowerNet, idx: int) -> str:
@@ -320,14 +331,24 @@ def voltage_limits(net: pp.pandapowerNet, settings: Settings) -> pd.DataFrame:
     """
     vm = net.res_bus["vm_pu"].dropna()
     levels = net.bus.loc[vm.index, "vn_kv"].map(_level)
-    slack_buses = set(net.ext_grid["bus"].astype(int))
+    # Only a slack in service holds its bus; a backup ext_grid out of service
+    # leaves its bus as free as any other, as _feeding_buses already assumes.
+    in_service = net.ext_grid["in_service"].astype(bool)
+    slack_buses = set(net.ext_grid.loc[in_service, "bus"].astype(int))
     stations = _lv_stations(net)
     rows: dict[int, tuple[float, float, str]] = {}
 
     if settings.voltage_band == "flat":
+        # An HV/MV busbar is where MV feeders start, so no feeder measure can
+        # move it; only its transformer can. In the split band it is the
+        # reference its feeders are measured against and never violates.
+        hv_mv_busbars = _feeding_buses(net, "mv") - slack_buses
         for bus, level in levels.items():
             if level != "hv" and bus not in slack_buses:
-                kind = "station" if bus in stations else level
+                if bus in hv_mv_busbars:
+                    kind = "hv_mv_station"
+                else:
+                    kind = "station" if bus in stations else level
                 rows[int(bus)] = (0.9, 1.1, kind)
         return pd.DataFrame.from_dict(
             rows, orient="index", columns=["min", "max", "level"]
@@ -527,7 +548,7 @@ def _has_overloading(net: pp.pandapowerNet, settings: Settings) -> bool:
 def _reinforce_station_voltage(
     net: pp.pandapowerNet, busbar: int, deviation: float, time: float
 ) -> Measure:
-    """One more standard transformer at an MV/LV station whose busbar is off."""
+    """One more standard transformer at a station whose busbar is off."""
     trafos = net.trafo.index[
         (net.trafo["lv_bus"] == busbar) & net.trafo["in_service"].astype(bool)
     ]
@@ -650,6 +671,14 @@ def _split_feeder(
         )
     end = "from_bus" if net.line.at[idx, "from_bus"] == predecessor else "to_bus"
     net.line.at[idx, end] = station
+    # A line switch at the moved end sits at the old bus; left there it would
+    # name a bus its line no longer touches.
+    at_moved_end = (
+        (net.switch["et"] == "l")
+        & (net.switch["element"] == idx)
+        & (net.switch["bus"] == predecessor)
+    )
+    net.switch.loc[at_moved_end, "bus"] = station
     net.line.at[idx, "length_km"] = lengths[node_2_3]
     std_type = _standard_line(net, idx)
     pp.change_std_type(net, idx, std_type, element="line")
@@ -816,7 +845,7 @@ def _reinforce_voltage(
     critical = violations[violations["level"] == level]
     if critical.empty:
         return []
-    if level == "station":
+    if level in ("hv_mv_station", "station"):
         return [
             _reinforce_station_voltage(net, int(bus), float(row.deviation), time)
             for bus, row in critical.iterrows()
@@ -910,10 +939,15 @@ def reinforce(
 ) -> list[Measure]:
     """Reinforce a solved net until every limit holds; return what was done.
 
-    The order is eDisGo's: overloading first, then voltage issues in MV, at the
-    MV/LV station busbars and in LV, then overloading once more, since a split
-    feeder can overload the line it now runs on. ``solve`` must re-run the
-    power flow; the net is left solved.
+    The order is eDisGo's: overloading first, then voltage issues at the HV/MV
+    busbar, in MV, at the MV/LV station busbars and in LV, then overloading
+    once more, since a split feeder can overload the line it now runs on.
+    ``solve`` must re-run the power flow; the net is left solved.
+
+    That last overload pass can in turn break a voltage limit already met:
+    with power flowing back up, lower LV losses raise the MV voltage. So the
+    whole sequence repeats until no limit is broken, at most
+    ``max_iterations`` times, and fails rather than publish a violated net.
     """
     if not needs_reinforcement(net, settings):
         return []
@@ -931,19 +965,28 @@ def reinforce(
         )
 
     measures = overload_loop()
-    for level in ("mv", "station", "lv"):
-        measures += _loop(
-            net,
-            settings,
-            time,
-            f"{level.upper()} voltage issue",
-            partial(_has_voltage_issue, net, level, settings),
-            partial(_reinforce_voltage, net, level, settings, state, time),
-            solve,
-        )
-    measures += overload_loop()
-    state.measures += measures
-    return measures
+    for _ in range(settings.max_iterations):
+        # The HV/MV busbar first: every MV bus hangs off it, and feeder
+        # measures taken while it is off would blame the cables for it.
+        for level in ("hv_mv_station", "mv", "station", "lv"):
+            measures += _loop(
+                net,
+                settings,
+                time,
+                f"{level.upper()} voltage issue",
+                partial(_has_voltage_issue, net, level, settings),
+                partial(_reinforce_voltage, net, level, settings, state, time),
+                solve,
+            )
+        measures += overload_loop()
+        if not needs_reinforcement(net, settings):
+            state.measures += measures
+            return measures
+    raise UnresolvedViolation(
+        f"Voltage and overload measures kept undoing each other at simulation "
+        f"time {time}s after {settings.max_iterations} passes ({len(measures)} "
+        f"measures applied): {_describe(net, settings)}"
+    )
 
 
 def as_records(items: list[Measure] | list[Violation]) -> list[dict[str, Any]]:

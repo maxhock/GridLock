@@ -231,7 +231,7 @@ config:
 | Key | Meaning |
 |---|---|
 | `max_loading_percent` | highest allowed `loading_percent` of every line and two-winding transformer; a finite number above 0 |
-| `voltage_band` | `split` shares the ±10 % band as eDisGo does: an MV bus may sit 1.5 % below and 5 % above its feeding busbar, an MV/LV station busbar 2 % below and 1.5 % above its primary side, an LV bus 6.5 % below and 3.5 % above its station busbar; `flat` holds every bus to 0.9–1.1 pu |
+| `voltage_band` | `split` shares the ±10 % band as eDisGo does: an MV bus may sit 1.5 % below and 5 % above its feeding busbar, an MV/LV station busbar 2 % below and 1.5 % above its primary side, an LV bus 6.5 % below and 3.5 % above its station busbar; `flat` holds every bus to 0.9–1.1 pu, and an HV/MV busbar outside it gets another transformer before any MV feeder is touched |
 | `earthwork` | which of eDisGo's earthwork costs a new trench pays |
 | `max_iterations` | rounds per kind of measure before the run fails with the violations still left |
 
