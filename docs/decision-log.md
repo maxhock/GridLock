@@ -346,9 +346,12 @@ PyPSA is a separate, unwired federate (D37).
 **Why.** CST defines each link between federates with a single unit, so HELICS unit conversion is not available through it.
 The goal is to patch it back in later.
 
+**Changed by D42.** The reason above no longer holds: links are registered through CST's group API with a `unit`, and HELICS converts between publication and input. The decision itself still stands, because the grid declares its inputs in W and VAr and still divides by 1e6. No shipped link converts yet, so conversion is only tested as config.
+The maintainer's goal stays a CST patch that takes two units per link.
+
 **Rejected.** Subscribing in MW and letting HELICS convert from kW (f1a6159).
 
-**Sources.** f1a6159, 3cbd531, a67caf3, maintainer.
+**Sources.** f1a6159, 3cbd531, a67caf3, PR #90, maintainer.
 
 ### D23: Only federates drive the grid, at constant power
 
