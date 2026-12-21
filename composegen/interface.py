@@ -27,6 +27,12 @@ reader's side is registered.
 `tolerance` is optional. A link without one sends every change, which is what a
 federate that does not iterate needs. Only a link in the iteration loop gets one.
 
+`iterates: true` at the top says the class settles an exchange with its neighbours by
+iterating within a step (see `federates/template/iterating.py`). It needs a tolerance on
+at least one double it publishes, or every change counts and the rounds never end.
+When any class in the experiment iterates, composegen makes the grid that waits for the
+current time restrictive, so it is not granted its time before the others have settled.
+
 A name may contain `{idx}`, which stands for one value per pandapower load index the
 federate occupies (`load_{idx}/voltage`). `upstream: true` marks a value on the link to
 the grid a federate sits under. A grid under another grid needs it, because one file
@@ -72,6 +78,8 @@ class Interface:
     cls: str
     inputs: tuple[Value, ...]
     outputs: tuple[Value, ...]
+    # The class settles an exchange with its neighbours by iterating within a step.
+    iterates: bool = False
 
     def part(self, upstream: bool) -> Interface:
         """Only the values on the link to the grid above (`upstream`) or all others."""
@@ -79,12 +87,16 @@ class Interface:
             self.cls,
             tuple(v for v in self.inputs if v.upstream == upstream),
             tuple(v for v in self.outputs if v.upstream == upstream),
+            self.iterates,
         )
 
     def expanded(self, indices: list[int]) -> Interface:
         """Every `{idx}` name once per load index, in index order."""
         return Interface(
-            self.cls, _expand(self.inputs, indices), _expand(self.outputs, indices)
+            self.cls,
+            _expand(self.inputs, indices),
+            _expand(self.outputs, indices),
+            self.iterates,
         )
 
 
@@ -118,7 +130,18 @@ def parse(document: dict[str, Any]) -> Interface:
     )
     if duplicates:
         raise ValueError(f"{cls}: a name is declared twice: {duplicates}")
-    return Interface(cls, inputs, outputs)
+    iterates = document.get("iterates", False)
+    if not isinstance(iterates, bool):
+        raise ValueError(f"{cls}: 'iterates' must be true or false, got {iterates!r}")
+    if iterates and not any(
+        v.tolerance is not None for v in outputs if v.type == "double"
+    ):
+        # Without a tolerance every change counts as new, and the rounds never end.
+        raise ValueError(
+            f"{cls}: a class that iterates needs a tolerance on at least one "
+            f"double it publishes"
+        )
+    return Interface(cls, inputs, outputs, iterates)
 
 
 def _value(cls: str, entry: dict[str, Any]) -> Value:

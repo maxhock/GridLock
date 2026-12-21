@@ -56,8 +56,8 @@ Add a `tolerance` only to a number that goes through an iteration loop.
 Two federates that answer each other in the same time step cannot do it with CST's loop, because whoever runs first reads the other's value from the step before.
 `iterating.py` in this folder is a `Federate` subclass that asks HELICS for the next time iteratively and goes on until nobody publishes a change.
 Copy it next to your `main.py`, subclass `IteratingFederate`, and implement `begin_step()` (once per granted time) and `update_internal_model()` (every round).
-Give the values that go round a `tolerance` in your `interface.yaml`, or every change counts and the rounds never end.
-composegen sets `restrictive_time_policy` on the grid that waits, so it does not run ahead of a federate that is still iterating.
+Say `iterates: true` at the top of your `interface.yaml` and give the values that go round a `tolerance`. composegen refuses `iterates` without one, because every change would count and the rounds would never end.
+When any class in an experiment iterates, composegen sets `restrictive_time_policy` on the grid that waits, so it does not run ahead of a federate that is still iterating. Experiments where nothing iterates keep their timing.
 
 **Do not construct your HELICS keys.**
 composegen derives key names from the experiment tree, not from a federate's own name, so a federate that builds `f"{self.federate_name}/active_power"` will register a key nobody publishes to.

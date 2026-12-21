@@ -1179,6 +1179,18 @@ def _add_interface_records(
 # would remove those and the per-level lag, and lift the multi-root
 # restriction; it belongs in the CST federate loop (a later phase of
 # issue #65).
+def _federation_iterates(tree: Tree) -> bool:
+    """Whether any federate class in the tree declares `iterates: true`."""
+    for node in tree.all_nodes():
+        federate_class = (node.data or {}).get("class")
+        if not federate_class:
+            continue
+        image = map_params_to_class(federate_class)["image"]
+        if _has_interface(image) and _class_interface(image).iterates:
+            return True
+    return False
+
+
 def _grid_waits_for_current_time(root_grid_fed_count: int) -> bool:
     """Decide whether the root grid may claim the one ordering slot (see above)."""
     return root_grid_fed_count == 1
@@ -1572,6 +1584,8 @@ class _GridWiringContext:
     house_datasets: dict[str, dict[str, str]] = field(default_factory=dict)
     # Every custom_metadata key a grid in this federation reads its net from.
     net_keys: set[str] = field(default_factory=set)
+    # Some federate in the tree iterates, so the waiting grid must not run ahead of it.
+    iterates: bool = False
 
 
 def _claim_federate_name(federation, fed_name: str) -> None:
@@ -1604,7 +1618,8 @@ def _register_grid_federate(
     gets ``restrictive_time_policy``: without it HELICS grants the waiting grid its
     time while a federate that iterates is still settling, and the grid's last meter
     value is wrong (100 of 100 runs without the flag, 0 of 100 with it; see
-    docs/research/helics-premature-done.md). Its cost is more cautious time grants.
+    docs/research/helics-premature-done.md). It is only set when a federate in the tree
+    declares `iterates: true`, since it makes every time grant more cautious.
     """
     from cosim_toolbox.sims import FederateConfig
 
@@ -1616,7 +1631,7 @@ def _register_grid_federate(
         fed_name,
         period=ctx.time_step,
         wait_for_current_time_update=waits,
-        restrictive_time_policy=waits,
+        restrictive_time_policy=waits and ctx.iterates,
     )
     ctx.federation.add_federate_config(fed)
 
@@ -2092,6 +2107,7 @@ def load_tree_cst_outputs(transformed: TransformedConfig) -> None:
 
         root_grid_fed_count = sum(len(v) for v in grid_federates_by_node.values())
         grid_waits = _grid_waits_for_current_time(root_grid_fed_count)
+        iterates = _federation_iterates(tree)
 
         if not grid_waits and root_grid_fed_count > 1:
             print(
@@ -2111,6 +2127,7 @@ def load_tree_cst_outputs(transformed: TransformedConfig) -> None:
             meta_store_path=meta_store_path,
             data_input_path=transformed.data_input_path,
             handled_nodes=handled_nodes,
+            iterates=iterates,
         )
 
         # Phase 1: metadata-backed grids from InfDB or a local layout.
@@ -2149,7 +2166,9 @@ def load_tree_cst_outputs(transformed: TransformedConfig) -> None:
                 node.identifier,
                 period=time_step,
                 wait_for_current_time_update=(node_class == "grid" and grid_waits),
-                restrictive_time_policy=(node_class == "grid" and grid_waits),
+                restrictive_time_policy=(
+                    node_class == "grid" and grid_waits and iterates
+                ),
             )
             federation.add_federate_config(fed)
 

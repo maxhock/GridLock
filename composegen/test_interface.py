@@ -3,6 +3,7 @@
 from typing import Any
 
 import pytest
+from treelib import Tree
 
 import interface
 import load
@@ -90,6 +91,11 @@ def test_units_of_one_quantity_convert_and_others_do_not() -> None:
             "twice",
         ),
         ({"outputs": [{"unit": "W"}]}, "needs a 'name'"),
+        (
+            {"iterates": True, "outputs": [{"name": "x", "unit": "W"}]},
+            "needs a tolerance",
+        ),
+        ({"iterates": "yes"}, "true or false"),
         ({"outputs": [{"name": "x", "type": "int"}]}, "type must be"),
     ],
 )
@@ -328,3 +334,65 @@ def test_a_class_without_an_interface_is_wired_as_before() -> None:
     keys = load._wire_grid_child(federation, "g", "r", "recorder_0", "recorder")
 
     assert keys == []
+
+
+def test_a_class_that_iterates_with_a_tolerance_is_accepted() -> None:
+    document = {
+        "class": "a",
+        "iterates": True,
+        "outputs": [{"name": "x", "unit": "W", "tolerance": 0.1}],
+    }
+
+    parsed = interface.parse(document)
+
+    assert parsed.iterates is True
+    assert parsed.part(upstream=False).iterates is True
+    assert parsed.expanded([1]).iterates is True
+
+
+def _tree_with(federate_class: str) -> Tree:
+    tree = Tree()
+    tree.create_node("root", "root", data=None)
+    tree.create_node("a", "a", parent="root", data={"class": federate_class})
+    return tree
+
+
+def test_the_tree_iterates_when_a_class_in_it_declares_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    iterating = interface.parse(
+        {
+            "class": "x",
+            "iterates": True,
+            "outputs": [{"name": "v", "unit": "W", "tolerance": 1}],
+        }
+    )
+    monkeypatch.setattr(load, "_has_interface", lambda image: True)
+    monkeypatch.setattr(load, "_class_interface", lambda image: iterating)
+
+    assert load._federation_iterates(_tree_with("house")) is True
+
+
+def test_the_tree_does_not_iterate_with_the_shipped_interfaces() -> None:
+    assert load._federation_iterates(_tree_with("grid")) is False
+    assert load._federation_iterates(_tree_with("recorder")) is False
+
+
+@pytest.mark.parametrize("iterates, expected", [(True, True), (False, False)])
+def test_the_waiting_grid_is_restrictive_only_when_something_iterates(
+    iterates: bool, expected: bool
+) -> None:
+    from types import SimpleNamespace
+
+    from cosim_toolbox.sims import FederationConfig
+
+    federation = FederationConfig("S", "A", "F", use_meta_db="json", use_data_db="csv")
+    ctx = SimpleNamespace(
+        federation=federation, time_step=1, scenario_name="S", iterates=iterates
+    )
+
+    load._register_grid_federate(ctx, "g", "g", waits=True)  # type: ignore[arg-type]
+
+    helics = federation.federates["g"].helics.write_json()
+    assert bool(helics.get("restrictive_time_policy")) is expected
+    assert helics["wait_for_current_time_update"] is True
