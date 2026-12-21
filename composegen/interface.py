@@ -35,7 +35,8 @@ then holds both its own loads' values and its upstream ones under the same names
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from collections import Counter
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -107,11 +108,13 @@ def parse(document: dict[str, Any]) -> Interface:
         raise ValueError("an interface needs a 'class'")
     inputs = tuple(_value(cls, v) for v in document.get("inputs") or [])
     outputs = tuple(_value(cls, v) for v in document.get("outputs") or [])
-    names = [v.name for v in inputs]
-    names_out = [v.name for v in outputs]
     duplicates = sorted(
-        {n for n in names if names.count(n) > 1}
-        | {n for n in names_out if names_out.count(n) > 1}
+        {
+            name
+            for values in (inputs, outputs)
+            for name, count in Counter(v.name for v in values).items()
+            if count > 1
+        }
     )
     if duplicates:
         raise ValueError(f"{cls}: a name is declared twice: {duplicates}")
@@ -119,16 +122,16 @@ def parse(document: dict[str, Any]) -> Interface:
 
 
 def _value(cls: str, entry: dict[str, Any]) -> Value:
-    unknown = set(entry) - {
-        "name",
-        "type",
-        "unit",
-        "tolerance",
-        "record",
-        "upstream",
-    }
+    unknown = set(entry) - {f.name for f in fields(Value)}
     if unknown:
         raise ValueError(f"{cls}: unknown fields {sorted(unknown)} in {entry}")
+    if not entry.get("name"):
+        raise ValueError(f"{cls}: a value needs a 'name': {entry}")
+    if entry.get("type", "double") not in ("double", "string"):
+        raise ValueError(
+            f"{cls}.{entry['name']}: type must be 'double' or 'string', "
+            f"got {entry['type']!r}"
+        )
     value = Value(
         name=entry["name"],
         type=entry.get("type", "double"),
@@ -177,11 +180,6 @@ def check_neighbours(mine: Interface, others: list[Interface]) -> list[str]:
     for other in others:
         problems += _one_neighbour(mine, other)
     return problems
-
-
-def check_pair(first: Interface, second: Interface) -> list[str]:
-    """`check_neighbours` for two federates that only have each other."""
-    return check_neighbours(first, [second])
 
 
 def _one_neighbour(mine: Interface, other: Interface) -> list[str]:

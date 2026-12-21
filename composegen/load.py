@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -13,11 +14,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-
-import interface as device_interface
 from omegaconf import DictConfig
 from treelib import Tree
 
+import interface as device_interface
 from transform import (
     HOUSE_CONTROLLER_CLASSES,
     LOAD_PLACED_CLASSES,
@@ -1037,6 +1037,7 @@ def _has_interface(image: str) -> bool:
     return (_FEDERATES_DIR / image / "interface.yaml").is_file()
 
 
+@functools.cache
 def _class_interface(image: str) -> device_interface.Interface:
     """The interface of the federate image `image`, read from its folder."""
     path = _FEDERATES_DIR / image / "interface.yaml"
@@ -1092,7 +1093,7 @@ def _wire_interface_pair(
     Raises with all problems at once when an input has no publisher, an output has no
     reader, or the types or units of a link do not fit.
     """
-    problems = device_interface.check_pair(first, second)
+    problems = device_interface.check_neighbours(first, [second])
     if problems:
         raise ValueError(
             f"The interfaces of {first.cls} and {second.cls} do not fit: "

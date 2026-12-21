@@ -38,22 +38,22 @@ def _with(document: dict[str, Any], **changes: Any) -> dict[str, Any]:
 def test_a_declared_pair_fits_in_both_directions() -> None:
     battery, hems = _pair()
 
-    assert interface.check_pair(battery, hems) == []
-    assert interface.check_pair(hems, battery) == []
+    assert interface.check_neighbours(battery, [hems]) == []
+    assert interface.check_neighbours(hems, [battery]) == []
 
 
 def test_a_value_the_other_side_does_not_read_is_refused() -> None:
     battery = interface.parse(SENDER)
     hems = interface.parse(_with(RECEIVER, inputs=RECEIVER["inputs"][:1]))
 
-    assert any("nobody reads" in p for p in interface.check_pair(battery, hems))
+    assert any("nobody reads" in p for p in interface.check_neighbours(battery, [hems]))
 
 
 def test_a_value_read_but_never_published_is_refused() -> None:
     battery = interface.parse(_with(SENDER, outputs=SENDER["outputs"][1:]))
     hems = interface.parse(RECEIVER)
 
-    problems = interface.check_pair(battery, hems)
+    problems = interface.check_neighbours(battery, [hems])
     assert any("does not publish" in p for p in problems)
 
 
@@ -62,7 +62,7 @@ def test_units_of_one_quantity_convert_and_others_do_not() -> None:
     wrong = [{"name": "power", "unit": "degC"}]
     hems = interface.parse(_with(RECEIVER, inputs=wrong + RECEIVER["inputs"][1:]))
 
-    assert "cannot convert" in interface.check_pair(battery, hems)[0]
+    assert "cannot convert" in interface.check_neighbours(battery, [hems])[0]
 
 
 @pytest.mark.parametrize(
@@ -89,6 +89,8 @@ def test_units_of_one_quantity_convert_and_others_do_not() -> None:
             },
             "twice",
         ),
+        ({"outputs": [{"unit": "W"}]}, "needs a 'name'"),
+        ({"outputs": [{"name": "x", "type": "int"}]}, "type must be"),
     ],
 )
 def test_a_malformed_declaration_is_refused(bad: dict, message: str) -> None:
@@ -237,16 +239,16 @@ def test_the_shipped_interfaces_fit_a_grid_and_its_child(child: str) -> None:
     below = grid.part(upstream=False)
     above = _shipped(child).part(upstream=True)
 
-    assert interface.check_pair(below, above) == []
-    assert interface.check_pair(above, below) == []
+    assert interface.check_neighbours(below, [above]) == []
+    assert interface.check_neighbours(above, [below]) == []
 
 
 def test_the_shipped_house_and_controller_fit() -> None:
     house = _shipped("house").part(upstream=False)
     controller = _shipped("controller").part(upstream=False)
 
-    assert interface.check_pair(house, controller) == []
-    assert interface.check_pair(controller, house) == []
+    assert interface.check_neighbours(house, [controller]) == []
+    assert interface.check_neighbours(controller, [house]) == []
 
 
 def test_a_house_on_two_loads_gets_the_keys_and_units_it_always_had() -> None:

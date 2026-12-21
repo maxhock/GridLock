@@ -340,6 +340,8 @@ def _allow_float_tolerance() -> None:
         HelicsMsg._sub_var,
         HelicsMsg._inp_var,
     ):
+        # A renamed key in CST would otherwise be added here and ignored there.
+        assert "tolerance" in attrs, "CST no longer declares a tolerance"
         attrs["tolerance"] = 0.0
 
 
