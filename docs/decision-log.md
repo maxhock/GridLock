@@ -315,14 +315,14 @@ The tolerance is in the publisher's unit and the subscription gets only its own 
 **Why.** A value that crosses as JSON text cannot be converted or compared by HELICS, so every federate had to parse it and decide itself what counts as unchanged.
 Plain HELICS applies a publication's `tolerance` as the minimum change and converts units between publication and input; measured with a 0.1 W tolerance, 1500.05 W after 1500 W is not sent and 1500.5 W arrives as 1.5005 kW.
 CST already passes these options into the federate's HELICS config. Its schema declares `tolerance` as the int 0 and refuses a float, so one monkey patch in `composegen/monkeypatch.py` allows it, to go upstream as a CST issue.
-The interface file stays in the federate's folder, which is the idea the maintainer gave for composegen to check that the interfaces match.
+The interface file stays in the federate's folder, which is the idea Max gave for composegen to check that the interfaces match.
 
 **Rejected.** A tolerance set in each federate's code from the file: it needs the file and a YAML reader in every image, and does what the HELICS config already does.
 A shared interface file copied into every image.
 A `from`/`to` class on every value: it ties a file to the classes known today, and the tree already says who the neighbours are.
 One `add_group` for publisher and subscriber: the subscriber would get the publisher's tolerance in its own unit.
 
-**Sources.** maintainer (meetings of 4 and 8 December), this PR.
+**Sources.** Max (meetings of 4 and 8 December), Stefan, PR #90.
 
 ## Grid physics
 

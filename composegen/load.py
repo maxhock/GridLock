@@ -1051,7 +1051,16 @@ def _add_interface_value(
     options: dict[str, Any] = {}
     if out.tolerance is not None:
         options = {"only_transmit_on_change": True, "tolerance": float(out.tolerance)}
-    _add_source_only_group(federation, out.name, pub_fed, out.type, out.unit, **options)
+    # A value without `{idx}` is the same key for every reader. One publication per
+    # key, one subscription per reader.
+    published: set[tuple[str, str]] = federation.__dict__.setdefault(
+        "_published_interface_keys", set()
+    )
+    if (pub_fed, out.name) not in published:
+        published.add((pub_fed, out.name))
+        _add_source_only_group(
+            federation, out.name, pub_fed, out.type, out.unit, **options
+        )
     _add_sink_only_group(federation, out.name, pub_fed, sub_fed, out.type, reader.unit)
 
 
@@ -1222,6 +1231,12 @@ def _wire_house_subcomponents(
                 child_fed_name,
             )
 
+            _add_interface_records(
+                federation,
+                _class_interface(hems_mapped["image"]).part(upstream=False),
+                child_fed_name,
+            )
+
             handled_nodes.add(child.identifier)
             hems_fed_name = child_fed_name
             print(f"  Added child federate: {child_fed_name} ({child_class})")
@@ -1327,11 +1342,17 @@ def _wire_grid_child(
             "json",
         )
 
-    if child_class == "house":
-        _add_interface_records(
-            federation, _class_interface("house").part(upstream=False), child_fed_name
-        )
+    # Records are published once per federate, whatever its class. The upstream ones
+    # belong to the link to the grid and are registered with it, in `_wire_load_links`.
+    _add_interface_records(
+        federation,
+        _class_interface(map_params_to_class(child_class)["image"]).part(
+            upstream=False
+        ),
+        child_fed_name,
+    )
 
+    if child_class == "house":
         child_pub_keys.append(f"{child_fed_name.replace('.', '/')}/state")
 
     return child_pub_keys
@@ -1352,6 +1373,7 @@ def _wire_load_links(
     grid = _class_interface("grid").part(upstream=False).expanded(load_indices)
     child = _class_interface(child_image).part(upstream=True).expanded(load_indices)
     _wire_interface_pair(federation, grid, grid_fed_name, child, child_fed_name)
+    _add_interface_records(federation, child, child_fed_name)
     prefix = child_fed_name.replace(".", "/")
     return [f"{prefix}/{out.name}" for out in child.outputs]
 
@@ -1921,6 +1943,13 @@ def _wire_grid(
         tables=("load", "bus"),
     )
     all_loads = _load_list(tables["load"])
+    _add_interface_records(
+        ctx.federation,
+        _class_interface("grid")
+        .part(upstream=False)
+        .expanded([idx for idx, _, _ in all_loads]),
+        fed_name,
+    )
 
     # Read once here for every nested grid below, rather than once per clone.
     parent = _ParentNet(

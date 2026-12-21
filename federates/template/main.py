@@ -29,8 +29,8 @@ from cosim_toolbox.sims import Federate
 # for it. They are *suffixes*, not keys: composegen derives the full key from the
 # experiment tree (e.g. `local-grid/house_4/state`), so the only stable part is the
 # last segment your class agreed on in `_wire_grid_child`.
-_INPUT_SUFFIX = "input"
-_OUTPUT_SUFFIX = "output"
+_INPUT_SUFFIX = "request"
+_OUTPUT_SUFFIX = "power"
 
 
 def _find_interface_key(

@@ -4,7 +4,7 @@ class: building-hems
 inputs:
   - {name: house_load, type: double, unit: W}
   - {name: house_reactive, type: double, unit: VAr}
-  - {name: indoor_temp, type: double, unit: C}
+  - {name: indoor_temp, type: double, unit: degC}
   - {name: battery_power, type: double, unit: W}
   - {name: battery_soc, type: double, unit: ""}
   - {name: battery_max_charge, type: double, unit: W}

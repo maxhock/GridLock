@@ -59,7 +59,7 @@ def test_a_value_read_but_never_published_is_refused() -> None:
 
 def test_units_of_one_quantity_convert_and_others_do_not() -> None:
     battery = interface.parse(SENDER)
-    wrong = [{"name": "power", "unit": "C"}]
+    wrong = [{"name": "power", "unit": "degC"}]
     hems = interface.parse(_with(RECEIVER, inputs=wrong + RECEIVER["inputs"][1:]))
 
     assert "cannot convert" in interface.check_pair(battery, hems)[0]
@@ -275,3 +275,41 @@ def test_a_house_on_two_loads_gets_the_keys_and_units_it_always_had() -> None:
     assert all("tolerance" not in e for e in everything)
     assert all("only_transmit_on_change" not in e for e in everything)
     assert {e["key"] for e in helics_of["g"]["subscriptions"]} == set(sent)
+
+
+def test_a_value_both_children_read_is_published_once() -> None:
+    from cosim_toolbox.sims import FederateConfig, FederationConfig
+
+    federation = FederationConfig("S", "A", "F", use_meta_db="json", use_data_db="csv")
+    for name in ("g", "a", "b"):
+        federation.add_federate_config(FederateConfig(name, period=1))
+    grid = interface.parse(
+        {"class": "g", "outputs": [{"name": "voltage", "unit": "pu"}]}
+    )
+    reader = interface.parse(
+        {"class": "r", "inputs": [{"name": "voltage", "unit": "pu"}]}
+    )
+
+    load._wire_interface_pair(federation, grid, "g", reader, "a")
+    load._wire_interface_pair(federation, grid, "g", reader, "b")
+    federation.define_io()
+
+    sent = federation.federates["g"].helics.write_json()["publications"]
+    assert len(sent) == 1
+    for name in ("a", "b"):
+        assert len(federation.federates[name].helics.write_json()["subscriptions"]) == 1
+
+
+def test_the_template_names_are_the_ones_its_code_looks_for() -> None:
+    import importlib.util
+
+    template = interface.load(load._FEDERATES_DIR / "template/interface.yaml")
+    spec = importlib.util.spec_from_file_location(
+        "template_main", load._FEDERATES_DIR / "template/main.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert [i.name for i in template.inputs] == [module._INPUT_SUFFIX]
+    assert module._OUTPUT_SUFFIX in [o.name for o in template.outputs]

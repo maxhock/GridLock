@@ -48,7 +48,7 @@ UNITS: dict[str, tuple[str, float]] = {
     "kW": ("power", 1e3),
     "VAr": ("reactive", 1.0),
     "kVAr": ("reactive", 1e3),
-    "C": ("temperature", 1.0),
+    "degC": ("temperature", 1.0),
     "pu": ("voltage", 1.0),
     "": ("fraction", 1.0),
 }
