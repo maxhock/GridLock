@@ -1,0 +1,7 @@
+# A house model: tells the HEMS its load and the indoor temperature.
+class: ochre-house
+outputs:
+  - {name: house_load, type: double, unit: W, tolerance: 0.1}
+  - {name: house_reactive, type: double, unit: VAr, tolerance: 0.1}
+  - {name: indoor_temp, type: double, unit: degC, tolerance: 0.01}
+  - {name: state, type: string, record: true}

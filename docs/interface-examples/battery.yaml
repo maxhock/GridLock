@@ -1,0 +1,11 @@
+# A battery: takes a power request and answers with what it really did.
+# Power is positive while charging. Limits are for the next step.
+class: battery
+inputs:
+  - {name: request, type: double, unit: W}
+outputs:
+  - {name: battery_power, type: double, unit: W, tolerance: 0.1}
+  - {name: battery_soc, type: double, unit: "", tolerance: 0.000001}
+  - {name: battery_max_charge, type: double, unit: W, tolerance: 0.1}
+  - {name: battery_max_discharge, type: double, unit: W, tolerance: 0.1}
+  - {name: state, type: string, record: true}

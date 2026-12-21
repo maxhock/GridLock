@@ -1,0 +1,7 @@
+# The load player: replays a profile as the power of one or more load indices.
+class: house_player
+inputs:
+  - {name: "load_{idx}/voltage", unit: pu, upstream: true}
+outputs:
+  - {name: "load_{idx}/active_power", unit: W, upstream: true}
+  - {name: "load_{idx}/reactive_power", unit: VAr, upstream: true}

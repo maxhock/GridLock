@@ -16,7 +16,10 @@ COPY . .
 # --- Test stage ---
 FROM base AS test
 RUN pip install --no-cache-dir pytest pytest-mock
-RUN pytest --maxfail=1 --disable-warnings -v
+# The tests read each federate's `interface.yaml`. A run reads them from the mounted
+# `federates/` folder (docker-compose.preflight.yaml), so only the test stage has a copy.
+COPY --from=federates . /app/federates
+RUN pytest --ignore=federates --maxfail=1 --disable-warnings -v
 
 # --- Final image ---
 FROM base AS final
@@ -28,6 +31,6 @@ ENTRYPOINT ["python", "main.py"]
 
 # --- Usage ---
 # To run tests during build:
-# docker build --target test -t composegen-test .
+# docker build --build-context federates=../federates --target test -t composegen-test .
 # To build production image:
 # docker build --target final -t composegen-prod .

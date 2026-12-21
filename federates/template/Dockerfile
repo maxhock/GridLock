@@ -21,7 +21,7 @@ COPY main.py .
 # --- Test stage ---
 FROM base AS test
 RUN pip install --no-cache-dir pytest pytest-mock
-COPY test_main.py .
+COPY iterating.py test_main.py test_iterating.py .
 RUN pytest --maxfail=1 --disable-warnings -v
 
 # --- Final image ---

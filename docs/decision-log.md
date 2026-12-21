@@ -302,6 +302,28 @@ Auto-placing InfDB LV grids under an MV grid, left for later.
 
 **Sources.** b7add08, 6ac73c1, 0fc7ad8, issue #65, PR #66.
 
+### D42: A federate declares its interface once, and HELICS does the units and the tolerance
+
+**Decision.** A federate folder can carry an `interface.yaml` naming each value it reads and publishes, with a type, a unit and, for a number in the iteration loop, a tolerance.
+The tolerance is optional: a link without one sends every change, so a federate that does not iterate behaves as before.
+A file names no peer class, so the same battery works under any controller that declares the values it reads. A value may carry `{idx}` for one value per load index, and is marked `upstream` when it sits on the link to the grid the federate is placed on.
+The grid, house, load player and HEMS declare theirs, and composegen wires the load power, the voltage, the house `state` and the HEMS `control` from them.
+composegen reads it in place, connects an output to the input of the same name on the neighbour federate the experiment tree names, refuses a link that one side does not declare or whose units cannot convert, and registers the keys through CST's group API with `unit`, `only_transmit_on_change` and `tolerance`.
+HELICS then converts the unit and drops a change below the tolerance, so a federate needs no code for either.
+The tolerance is in the publisher's unit and the subscription gets only its own unit.
+
+**Why.** A value that crosses as JSON text cannot be converted or compared by HELICS, so every federate had to parse it and decide itself what counts as unchanged.
+Plain HELICS applies a publication's `tolerance` as the minimum change and converts units between publication and input; measured with a 0.1 W tolerance, 1500.05 W after 1500 W is not sent and 1500.5 W arrives as 1.5005 kW.
+CST already passes these options into the federate's HELICS config. Its schema declares `tolerance` as the int 0 and refuses a float, so one monkey patch in `composegen/monkeypatch.py` allows it, to go upstream as a CST issue.
+The interface file stays in the federate's folder, which is the idea Max gave for composegen to check that the interfaces match.
+
+**Rejected.** A tolerance set in each federate's code from the file: it needs the file and a YAML reader in every image, and does what the HELICS config already does.
+A shared interface file copied into every image.
+A `from`/`to` class on every value: it ties a file to the classes known today, and the tree already says who the neighbours are.
+One `add_group` for publisher and subscriber: the subscriber would get the publisher's tolerance in its own unit.
+
+**Sources.** 1ed3835, PR #90, maintainer.
+
 ## Grid physics
 
 ### D21: pandapower power flow
@@ -317,6 +339,16 @@ PyPSA is a separate, unwired federate (D37).
 
 **Sources.** 1dd4eb7, PR #9, issue #4, 4c7fc32, PR #71, maintainer.
 
+### D43: Federates that answer each other in one step iterate on a shared base class
+
+**Decision.** `federates/template/iterating.py` holds `IteratingFederate`, a CST `Federate` that asks HELICS for the next time iteratively. HELICS grants the same time again while any federate has published a change, and moves on when none has. The first request of a step is forced to iterate once, so a partner that stayed silent in round 0 cannot let it move on early. The last step iterates too, because CST's loop ends after one round. A step that needs more than 25 rounds raises. Each federate that iterates copies the file. A class says `iterates: true` in its `interface.yaml` and needs a tolerance on a double it publishes. When any class in the experiment iterates, composegen sets `restrictive_time_policy` on the grid that waits, so it is granted its time only after the iterating federates have settled. Experiments where nothing iterates keep their timing.
+
+**Why.** CST's loop makes one time request per step, so two federates that depend on each other in one step read each other's value from the step before. The change check is HELICS's own, from the `tolerance` of D42, so the base class has no convergence code of its own. Without the flag on the waiting grid, HELICS granted its time while the others were still iterating: the grid's last meter value was wrong in 100 of 100 runs without it and in 0 of 100 with it.
+
+**Rejected.** Iterating inside each federate with acknowledgement messages, which needed JSON state in both directions and averaged more rounds. Putting the base class into CST now, which waits on CST's maintainers. It may move there later, and the copies then go.
+
+**Sources.** docs/research/helics-premature-done.md, PR #90, maintainer.
+
 ### D22: Federates publish W and VAr; the grid converts
 
 **Decision.** Federates publish power in W and VAr, and the grid divides by 1e6 before writing pandapower's MW and MVAr.
@@ -324,9 +356,12 @@ PyPSA is a separate, unwired federate (D37).
 **Why.** CST defines each link between federates with a single unit, so HELICS unit conversion is not available through it.
 The goal is to patch it back in later.
 
+**Changed by D42.** The reason above no longer holds: links are registered through CST's group API with a `unit`, and HELICS converts between publication and input. The decision itself still stands, because the grid declares its inputs in W and VAr and still divides by 1e6. No shipped link converts yet, so conversion is only tested as config.
+The maintainer's goal stays a CST patch that takes two units per link.
+
 **Rejected.** Subscribing in MW and letting HELICS convert from kW (f1a6159).
 
-**Sources.** f1a6159, 3cbd531, a67caf3, maintainer.
+**Sources.** f1a6159, 3cbd531, a67caf3, PR #90, maintainer.
 
 ### D23: Only federates drive the grid, at constant power
 

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import math
+import os
 import re
 import traceback
 from dataclasses import dataclass, field
@@ -12,10 +14,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-
 from omegaconf import DictConfig
 from treelib import Tree
 
+import interface as device_interface
 from transform import (
     HOUSE_CONTROLLER_CLASSES,
     LOAD_PLACED_CLASSES,
@@ -23,7 +25,6 @@ from transform import (
     TransformedConfig,
 )
 from cosim_toolbox.dbms import create_metadata_manager
-
 
 RUNNER_FEDERATES = {
     "grid",
@@ -946,6 +947,7 @@ def _add_source_only_group(
     pub_fed: str,
     dtype: str = "double",
     unit: str = "W",
+    **options: Any,
 ) -> None:
     """Register a global publication with no required subscriber.
 
@@ -968,6 +970,7 @@ def _add_source_only_group(
         key_format,
         unit=unit,
         globl=True,
+        **options,
     )
 
 
@@ -998,6 +1001,128 @@ def _add_sink_only_group(
     to_config = federation.federates[sub_fed]
     sub_group = HelicsSubGroup(group_name, dtype, key_format, unit=unit)
     to_config.inputs[to_config.unique()] = sub_group
+
+
+# A federate's `interface.yaml` is read where it lives: the composegen container mounts
+# `federates/` read-only at /app/federates (docker-compose.preflight.yaml), and a
+# checkout has it one folder up.
+def _find_federates_dir() -> Path:
+    """`GRIDLOCK_FEDERATES_DIR`, else the first `federates/` next to or above this file.
+
+    Raises when there is none, so a broken mount fails here and not later as a
+    missing interface file of some class.
+    """
+    configured = os.environ.get("GRIDLOCK_FEDERATES_DIR")
+    candidates = (
+        [Path(configured)]
+        if configured
+        else [
+            Path(__file__).parent / "federates",
+            Path(__file__).parent.parent / "federates",
+        ]
+    )
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    raise FileNotFoundError(
+        "No federates/ folder for the interface files. Set GRIDLOCK_FEDERATES_DIR "
+        f"or mount it next to composegen; looked in {[str(c) for c in candidates]}."
+    )
+
+
+_FEDERATES_DIR = _find_federates_dir()
+
+
+def _has_interface(image: str) -> bool:
+    return (_FEDERATES_DIR / image / "interface.yaml").is_file()
+
+
+@functools.cache
+def _class_interface(image: str) -> device_interface.Interface:
+    """The interface of the federate image `image`, read from its folder."""
+    path = _FEDERATES_DIR / image / "interface.yaml"
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"No interface for '{image}': expected {path}. Every federate that "
+            f"composegen wires needs a federates/{image}/interface.yaml."
+        )
+    return device_interface.load(path)
+
+
+def _add_interface_value(
+    federation,
+    out: device_interface.Value,
+    pub_fed: str,
+    sub_fed: str,
+    receiver: device_interface.Interface,
+) -> None:
+    """One value from `pub_fed` to `sub_fed`. HELICS does the unit and the tolerance.
+
+    The publication gets the declared unit and, when the interface gives a tolerance,
+    `only_transmit_on_change` and that tolerance in its own unit. The subscription gets
+    only the reader's unit, and HELICS converts between the two. They are registered
+    apart because one `add_group` would give the subscriber the publisher's tolerance,
+    in the wrong unit.
+    """
+    reader = next(i for i in receiver.inputs if i.name == out.name)
+    options: dict[str, Any] = {}
+    if out.tolerance is not None:
+        options = {"only_transmit_on_change": True, "tolerance": float(out.tolerance)}
+    # A value without `{idx}` is the same key for every reader. One publication per
+    # key, one subscription per reader.
+    published: set[tuple[str, str]] = federation.__dict__.setdefault(
+        "_published_interface_keys", set()
+    )
+    if (pub_fed, out.name) not in published:
+        published.add((pub_fed, out.name))
+        _add_source_only_group(
+            federation, out.name, pub_fed, out.type, out.unit, **options
+        )
+    _add_sink_only_group(federation, out.name, pub_fed, sub_fed, out.type, reader.unit)
+
+
+def _wire_interface_pair(
+    federation,
+    first: device_interface.Interface,
+    first_fed: str,
+    second: device_interface.Interface,
+    second_fed: str,
+) -> None:
+    """Register every value between two neighbours, both ways, matched by name.
+
+    Raises with all problems at once when an input has no publisher, an output has no
+    reader, or the types or units of a link do not fit.
+    """
+    problems = device_interface.check_neighbours(first, [second])
+    if problems:
+        raise ValueError(
+            f"The interfaces of {first.cls} and {second.cls} do not fit: "
+            + "; ".join(problems)
+        )
+    for sender, sender_fed, receiver, receiver_fed in (
+        (first, first_fed, second, second_fed),
+        (second, second_fed, first, first_fed),
+    ):
+        for inp in receiver.inputs:
+            out = next(o for o in sender.outputs if o.name == inp.name)
+            if out.record:
+                # `_add_interface_records` publishes it; the reader adds its side only.
+                _add_sink_only_group(
+                    federation, inp.name, sender_fed, receiver_fed, inp.type, inp.unit
+                )
+            else:
+                _add_interface_value(
+                    federation, out, sender_fed, receiver_fed, receiver
+                )
+
+
+def _add_interface_records(
+    federation, interface: device_interface.Interface, fed_name: str
+) -> None:
+    """Register the results-only records a federate declares (`record: true`)."""
+    for out in interface.outputs:
+        if out.record:
+            _add_source_only_group(federation, out.name, fed_name, out.type, out.unit)
 
 
 # Every federate runs on the same period with no offset, so the whole
@@ -1054,6 +1179,18 @@ def _add_sink_only_group(
 # would remove those and the per-level lag, and lift the multi-root
 # restriction; it belongs in the CST federate loop (a later phase of
 # issue #65).
+def _federation_iterates(tree: Tree) -> bool:
+    """Whether any federate class in the tree declares `iterates: true`."""
+    for node in tree.all_nodes():
+        federate_class = (node.data or {}).get("class")
+        if not federate_class:
+            continue
+        image = map_params_to_class(federate_class)["image"]
+        if _has_interface(image) and _class_interface(image).iterates:
+            return True
+    return False
+
+
 def _grid_waits_for_current_time(root_grid_fed_count: int) -> bool:
     """Decide whether the root grid may claim the one ordering slot (see above)."""
     return root_grid_fed_count == 1
@@ -1071,8 +1208,9 @@ def _wire_house_subcomponents(
     """Wire a house's own sub-federates.
 
     Currently only ``hems`` (or ``controller``, the same federate) is a real
-    standalone federate: it's registered here and subscribed to the house's
-    ``state`` publication so it can read battery SOC / forecasts. ``battery``/``pv`` sub-federates aren't
+    standalone federate: it's registered here and wired to the house from the two
+    interfaces (the house's ``state`` in, the HEMS's ``control`` out).
+    ``battery``/``pv`` sub-federates aren't
     implemented as standalone federates yet (that physics still lives
     inside the house's own simulator), so they're marked handled without
     generating a container for them instead of falling through to Phase 2's
@@ -1115,13 +1253,18 @@ def _wire_house_subcomponents(
                 f"--horizon {MPC_FORECAST_HORIZON_STEPS}",
             )
 
-            _add_sink_only_group(
+            _wire_interface_pair(
                 federation,
-                "state",
+                _class_interface("house").part(upstream=False),
                 house_fed_name,
+                _class_interface(hems_mapped["image"]).part(upstream=False),
                 child_fed_name,
-                "string",
-                "json",
+            )
+
+            _add_interface_records(
+                federation,
+                _class_interface(hems_mapped["image"]).part(upstream=False),
+                child_fed_name,
             )
 
             handled_nodes.add(child.identifier)
@@ -1164,47 +1307,20 @@ def _wire_grid_child(
     # an LV grid federate consumes it as its slack setpoint: it is only
     # meaningful if both nets share a voltage base (see `_check_coupling`).
     if load_indices is not None:
-        for idx in load_indices:
-            load_id = f"load_{idx}"
-
-            _add_group(
-                federation,
-                f"{load_id}/active_power",
-                child_fed_name,
-                grid_fed_name,
-                "double",
-                "W",
-            )
-
-            child_pub_keys.append(
-                f"{child_fed_name.replace('.', '/')}/{load_id}/active_power"
-            )
-
-            _add_group(
-                federation,
-                f"{load_id}/reactive_power",
-                child_fed_name,
-                grid_fed_name,
-                "double",
-                "VAr",
-            )
-
-            child_pub_keys.append(
-                f"{child_fed_name.replace('.', '/')}/{load_id}/reactive_power"
-            )
-
-            _add_group(
-                federation,
-                f"{load_id}/voltage",
-                grid_fed_name,
-                child_fed_name,
-                "double",
-                "pu",
-            )
-
+        child_pub_keys += _wire_load_links(
+            federation,
+            grid_fed_name,
+            child_fed_name,
+            map_params_to_class(child_class)["image"],
+            load_indices,
+        )
         print(f"    Wired {len(load_indices)} load(s).")
 
     else:
+        # A child that is not on a load index (a HEMS, or a class without an
+        # interface, directly under a grid) gets only the voltage key it has always
+        # had. It has no interface to come from. Power is not wired here: everything
+        # that draws power is placed on a load, so it takes the branch above.
         _add_group(
             federation,
             f"{child_local_id}/voltage",
@@ -1214,63 +1330,57 @@ def _wire_grid_child(
             "pu",
         )
 
-        if child_class in ("house", "load", "battery", "pv"):
-            _add_group(
-                federation,
-                "active_power",
-                child_fed_name,
-                grid_fed_name,
-                "double",
-                "W",
-            )
-
-            child_pub_keys.append(f"{child_fed_name.replace('.', '/')}/active_power")
-
-            _add_group(
-                federation,
-                "reactive_power",
-                child_fed_name,
-                grid_fed_name,
-                "double",
-                "VAr",
-            )
-
-            child_pub_keys.append(f"{child_fed_name.replace('.', '/')}/reactive_power")
-
     # Control and state are independent of how the child's power is wired:
     # a house needs them whether it sits on pandapower load indices or not.
-    if child_class in ("house", "hems", "controller"):
-        # A HELICS key is "<publisher federate>/<group name>". When the house's
-        # own hems is the publisher, its federate name already carries the
-        # house segment, so naming the group "<house>/control" repeated it:
-        # local-grid/house_4/hems_0/house_4/control. The group is just
-        # "control" in that case.
-        #
-        # When the grid publishes instead, every child's control topic comes
-        # from the same federate, so the child id is what keeps them apart.
-        control_group = "control" if control_publisher else f"{child_local_id}/control"
-
+    #
+    # With a HEMS, the control key comes from the HEMS and its wiring is done from the
+    # two interfaces (`_wire_house_subcomponents`). Without one, the grid publishes a
+    # placeholder control for the house: the grid has no interface for it, since no
+    # federate class stands behind it. Every child's topic then comes from the same
+    # federate, so the child id is what keeps them apart.
+    if child_class in ("house", "hems", "controller") and not control_publisher:
         _add_group(
             federation,
-            control_group,
-            control_publisher or grid_fed_name,
+            f"{child_local_id}/control",
+            grid_fed_name,
             child_fed_name,
             "string",
             "json",
+        )
+
+    # Records are published once per federate, whatever its class. The upstream ones
+    # belong to the link to the grid and are registered with it, in `_wire_load_links`.
+    # A class without an `interface.yaml` (a recorder) declares no records.
+    image = map_params_to_class(child_class)["image"]
+    if _has_interface(image):
+        _add_interface_records(
+            federation, _class_interface(image).part(upstream=False), child_fed_name
         )
 
     if child_class == "house":
-        _add_source_only_group(
-            federation,
-            "state",
-            child_fed_name,
-            "string",
-            "json",
-        )
-
         child_pub_keys.append(f"{child_fed_name.replace('.', '/')}/state")
 
     return child_pub_keys
+
+
+def _wire_load_links(
+    federation,
+    grid_fed_name: str,
+    child_fed_name: str,
+    child_image: str,
+    load_indices: list[int],
+) -> list[str]:
+    """Wire the power up and the voltage down for every load index of one child.
+
+    Both sides come from their `interface.yaml`: the grid's own loads' side and the
+    child's side towards the grid. Returns the child's power publication keys.
+    """
+    grid = _class_interface("grid").part(upstream=False).expanded(load_indices)
+    child = _class_interface(child_image).part(upstream=True).expanded(load_indices)
+    _wire_interface_pair(federation, grid, grid_fed_name, child, child_fed_name)
+    _add_interface_records(federation, child, child_fed_name)
+    prefix = child_fed_name.replace(".", "/")
+    return [f"{prefix}/{out.name}" for out in child.outputs]
 
 
 def _resolve_timeseries_path(child_data: dict, federate_name: str) -> str:
@@ -1474,6 +1584,8 @@ class _GridWiringContext:
     house_datasets: dict[str, dict[str, str]] = field(default_factory=dict)
     # Every custom_metadata key a grid in this federation reads its net from.
     net_keys: set[str] = field(default_factory=set)
+    # Some federate in the tree iterates, so the waiting grid must not run ahead of it.
+    iterates: bool = False
 
 
 def _claim_federate_name(federation, fed_name: str) -> None:
@@ -1502,7 +1614,12 @@ def _register_grid_federate(
     """Add one grid federate, with the command that points it at its net.
 
     ``waits`` sets ``wait_for_current_time_update``, which HELICS allows on one
-    federate federation-wide (see ``_grid_waits_for_current_time``).
+    federate federation-wide (see ``_grid_waits_for_current_time``). The same federate
+    gets ``restrictive_time_policy``: without it HELICS grants the waiting grid its
+    time while a federate that iterates is still settling, and the grid's last meter
+    value is wrong (100 of 100 runs without the flag, 0 of 100 with it; see
+    docs/research/helics-premature-done.md). It is only set when a federate in the tree
+    declares `iterates: true`, since it makes every time grant more cautious.
     """
     from cosim_toolbox.sims import FederateConfig
 
@@ -1514,6 +1631,7 @@ def _register_grid_federate(
         fed_name,
         period=ctx.time_step,
         wait_for_current_time_update=waits,
+        restrictive_time_policy=waits and ctx.iterates,
     )
     ctx.federation.add_federate_config(fed)
 
@@ -1838,6 +1956,13 @@ def _wire_grid(
         tables=("load", "bus"),
     )
     all_loads = _load_list(tables["load"])
+    _add_interface_records(
+        ctx.federation,
+        _class_interface("grid")
+        .part(upstream=False)
+        .expanded([idx for idx, _, _ in all_loads]),
+        fed_name,
+    )
 
     # Read once here for every nested grid below, rather than once per clone.
     parent = _ParentNet(
@@ -1982,6 +2107,7 @@ def load_tree_cst_outputs(transformed: TransformedConfig) -> None:
 
         root_grid_fed_count = sum(len(v) for v in grid_federates_by_node.values())
         grid_waits = _grid_waits_for_current_time(root_grid_fed_count)
+        iterates = _federation_iterates(tree)
 
         if not grid_waits and root_grid_fed_count > 1:
             print(
@@ -2001,6 +2127,7 @@ def load_tree_cst_outputs(transformed: TransformedConfig) -> None:
             meta_store_path=meta_store_path,
             data_input_path=transformed.data_input_path,
             handled_nodes=handled_nodes,
+            iterates=iterates,
         )
 
         # Phase 1: metadata-backed grids from InfDB or a local layout.
@@ -2039,6 +2166,9 @@ def load_tree_cst_outputs(transformed: TransformedConfig) -> None:
                 node.identifier,
                 period=time_step,
                 wait_for_current_time_update=(node_class == "grid" and grid_waits),
+                restrictive_time_policy=(
+                    node_class == "grid" and grid_waits and iterates
+                ),
             )
             federation.add_federate_config(fed)
 
