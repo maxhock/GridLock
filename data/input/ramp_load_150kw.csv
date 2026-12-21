@@ -1,4 +1,4 @@
-timestamp,base_load,reactive_power
+timestamp,active_load,reactive_load
 0,0.0,0.0
 900,6250.0,2062.5
 1800,12500.0,4125.0

@@ -191,8 +191,10 @@ Expansion differs by class (`_expand_child_instances`):
   All clones run the template's net, passed to the grid federate as `--net_key` (the
   template's dotted tree id), which is why the net key and the federate name are
   separate arguments;
-- a **load player** replays one profile across all its indices and stays a single
-  federate holding all of them.
+- a **load player** is split the same way, one federate per load named after it
+  (`loadhouse_0` at `fill` → `loadhouse_3`, `loadhouse_7`, …), so a load can be given
+  its own profile. The players under one grid still share one container and one
+  process (see "CST monkeypatches").
 
 Unclaimed load indices are legal (the grid zeroes all static loads and sgens at import,
 and sets every load's `scaling` to 1, so they sit at 0 W) but are reported, since they
@@ -293,7 +295,11 @@ not from a federate's own name.
   puts on the command line, not by the federate name.
 - House exogenous datasets: composegen reads the CSV and stores its text in
   `custom_metadata/<house federate>`; the house materializes it at startup. Load-player
-  CSVs are the exception — they are passed as a `--timeseries` path.
+  profiles are the exception — they are passed as a `--timeseries` path, or
+  `<bundle>#load_<idx>` when the source holds one profile per load.
+  `federates/house_player/src/profiles.py` is the one reader of every profile format;
+  composegen gets it through a Compose build context (`additional_contexts`) and checks
+  every profile with it before a run, so keep it free of `src.` imports.
 - Results: written by CST into the timeseries DB, tagged with the run's own timestamped
   scenario name (`<name>_YYYYMMDD_HHMMSS`). There is no `data/output` export path any more.
 - Run provenance (git commit, experiment path, full experiment YAML) is merged into the

@@ -1,4 +1,4 @@
-timestamp,electricity_price,pv_generation,base_load,ambient_temp
+timestamp,electricity_price,pv_generation,active_load,ambient_temp
 1672531200,0.1792,170.84,317.42,-6.0
 1672532100,0.2547,610.7,293.99,19.3
 1672533000,0.1265,923.0,1347.63,8.6

@@ -42,6 +42,11 @@ _load_player = load_module(
     "gridlock_tools_load_player",
     REPO_ROOT / "federates" / "house_player" / "src" / "load_player.py",
 )
+# The players' own profile reader, so a reference replays exactly what they played.
+_profiles = load_module(
+    "gridlock_tools_profiles",
+    REPO_ROOT / "federates" / "house_player" / "src" / "profiles.py",
+)
 # composegen's own reading of start_time / end_time / duration, so a verifier
 # expects exactly the steps the run was configured for.
 _run_window = load_module(
@@ -49,7 +54,10 @@ _run_window = load_module(
 )
 sanitize_net_for_power_flow = _grid_main.sanitize_net_for_power_flow
 resolve_run_window = _run_window.resolve_run_window
-load_timeseries = _load_player.load_timeseries
+read_profile = _profiles.read_profile
+is_bundle = _profiles.is_bundle
+profile_name = _profiles.profile_name
+SELECTOR = _profiles.SELECTOR
 lookup_power = _load_player.lookup_power
 
 

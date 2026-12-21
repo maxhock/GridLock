@@ -12,9 +12,12 @@ federation:
   config:
     layout: "kerber_landnetz_freileitung_1.xlsx"
   sub_federates:
+    # A column per load, distinct for every load and step (load i plays the
+    # old single profile times 1 + 0.25 i), so a profile played on the wrong
+    # load moves that load's voltage and fails the parity check.
     - id: "loadplayer"
       name: "Load profile player"
       class: "load"
       config:
         placement: "fill"
-        electrical_load: "e2e_kerber_parity_loads.csv"
+        electrical_load: "e2e_kerber_parity_loads.xlsx"

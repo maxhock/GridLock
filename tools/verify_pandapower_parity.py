@@ -3,7 +3,7 @@
 independent pure-pandapower replica of the same network and load timeseries.
 
 Runs on the host, not in Docker (like the rest of `tools/`): it reuses
-federates/house_player's CSV loader and federates/grid's net-sanitizing
+federates/house_player's profile reader and federates/grid's net-sanitizing
 helper directly rather than reimplementing them, so the comparison is
 against GridLock's actual behavior, not a guess at it. Needs the same
 environment the repo's .venv already provides (pandapower, psycopg2).
@@ -17,15 +17,19 @@ import sys
 from pathlib import Path
 
 import pandapower as pp
+import pandas as pd
 import psycopg2
 import yaml
 
 from parity_common import (
     REPO_ROOT,
+    SELECTOR,
     add_postgres_arguments,
-    load_timeseries,
+    is_bundle,
     lookup_power,
     postgres_dsn,
+    profile_name,
+    read_profile,
     resolve_run_window,
     sanitize_net_for_power_flow,
 )
@@ -39,10 +43,19 @@ def _load_experiment(config_path: Path) -> dict:
         return yaml.safe_load(f)
 
 
+def _profiles_by_load(source: Path, load_indices: list[int]) -> dict[int, pd.DataFrame]:
+    """The profile each load's player replays: its own from a bundle, else the one."""
+    if not is_bundle(source):
+        return {idx: read_profile(str(source)) for idx in load_indices}
+    return {
+        idx: read_profile(f"{source}{SELECTOR}{profile_name(idx)}")
+        for idx in load_indices
+    }
+
+
 def _independent_pandapower_run(
     layout_path: Path,
-    csv_path: Path,
-    load_indices: list[int],
+    profiles: dict[int, pd.DataFrame],
     time_step: int,
     duration_s: int,
 ) -> dict[float, dict[int, float]]:
@@ -55,15 +68,14 @@ def _independent_pandapower_run(
     net = pp.from_json_string(pp.to_json(raw_net))
     sanitize_net_for_power_flow(net)
 
-    timeseries = load_timeseries(str(csv_path))
+    load_indices = list(profiles)
 
     voltages: dict[float, dict[int, float]] = {}
     # HELICS time runs from 0 whatever wall clock the run starts at.
     for sim_time in range(0, duration_s + time_step, time_step):
-        p_w, q_var = lookup_power(timeseries, float(sim_time))
-
         # Mirrors grid/main.py:update_internal_model's unit conversion exactly.
-        for idx in load_indices:
+        for idx, profile in profiles.items():
+            p_w, q_var = lookup_power(profile, float(sim_time))
             net.load.at[idx, "p_mw"] = p_w / 1e6
             net.load.at[idx, "q_mvar"] = q_var / 1e6
 
@@ -137,14 +149,14 @@ def main() -> int:
     layout_path = REPO_ROOT / "data" / "input" / federation["config"]["layout"]
 
     load_child = federation["sub_federates"][0]
-    csv_path = REPO_ROOT / "data" / "input" / load_child["config"]["electrical_load"]
+    source = REPO_ROOT / "data" / "input" / load_child["config"]["electrical_load"]
 
     raw_net = pp.from_excel(layout_path)
     load_indices = list(raw_net.load.index)
 
-    print(f"Replaying {csv_path.name} against {layout_path.name} in pure pandapower...")
+    print(f"Replaying {source.name} against {layout_path.name} in pure pandapower...")
     expected = _independent_pandapower_run(
-        layout_path, csv_path, load_indices, time_step, duration_s
+        layout_path, _profiles_by_load(source, load_indices), time_step, duration_s
     )
 
     scenario = args.scenario
