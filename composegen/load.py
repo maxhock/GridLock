@@ -434,6 +434,36 @@ def _require_written(ok: bool, what: str) -> None:
         )
 
 
+# MongoDB refuses any document over 16 MiB. The margin leaves room for the name
+# field and _id that CST and MongoDB add to the federation document on write.
+_MONGO_MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
+_MONGO_DOCUMENT_MARGIN_BYTES = 4 * 1024
+
+
+def _check_federation_fits_store(federation: Any, use_meta_db: str) -> None:
+    """Refuse a federation document MongoDB would reject, before anything is written.
+
+    A 20,051-federate federation (one load player per load) came to 18.7 MB in
+    BSON. Unchecked, pymongo failed inside CST's write_config after the house
+    datasets were already stored, with a bare "BSON document too large".
+    """
+    if use_meta_db != "mongo":
+        return
+
+    import bson
+
+    size = len(bson.encode(federation.get_federation_document()))
+    limit = _MONGO_MAX_DOCUMENT_BYTES - _MONGO_DOCUMENT_MARGIN_BYTES
+    if size > limit:
+        raise ValueError(
+            f"The federation document is {size / 1e6:.1f} MB with "
+            f"{len(federation.federates)} federates, but MongoDB stores at most "
+            f"{_MONGO_MAX_DOCUMENT_BYTES / 2**20:.0f} MiB per document. Set "
+            f"general.use_meta_db: json in the experiment to store the "
+            f"metadata as files in generated/ instead."
+        )
+
+
 def _create_metadata_manager(
     use_meta_db: str,
     meta_store_path: str = "generated",
@@ -2112,6 +2142,7 @@ def load_tree_cst_outputs(transformed: TransformedConfig) -> None:
 
         federation.define_io()
 
+        _check_federation_fits_store(federation, use_meta_db)
         _check_house_dataset_keys(ctx.house_datasets, ctx.net_keys)
         _store_house_datasets(ctx.house_datasets, use_meta_db, meta_store_path)
 

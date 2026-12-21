@@ -20,7 +20,7 @@ Three experiments in `config/` are the best starting points: `experiment-local-g
 | `end_time` | one of these two | — | When the run ends, **absolute** like `start_time` — not a length. |
 | `duration` | one of these two | — | Run length in seconds. |
 | `time_step` | no | `1` | Simulation period in **whole** seconds, shared by every federate. |
-| `use_meta_db` | no | `json` | `mongo`, or `json` to write metadata into `generated/` instead. |
+| `use_meta_db` | no | `json` | `mongo`, or `json` to write metadata into `generated/` instead. MongoDB holds at most 16 MiB per document. A federation of many thousand federates can exceed that; composegen then refuses it before writing anything and names `json` as the way out (issue #91). |
 | `use_data_db` | no | `postgres` | Where the timeseries go. |
 | `meta_store_path` | no | `generated` | Directory the `json` metadata backend writes into. |
 

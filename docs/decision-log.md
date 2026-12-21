@@ -100,15 +100,17 @@ The key carries the location so that grid names stay clear when only some grids 
 
 **Decision.** Metadata (scenarios, federations, nets, datasets) goes to MongoDB and timeseries to TimescaleDB, chosen per experiment with `use_meta_db` and `use_data_db`; `json` writes into `generated/` instead.
 Results exist only in the timeseries store; there is no export to `data/output`.
+A federation document over MongoDB's 16 MiB per-document limit is refused by composegen before anything is written, with `use_meta_db: json` as the way out; storing one document per container instead is issue #91.
 
 **Why.** Databases keep run data for the long term and let an experiment's configuration be replicated (issue #27).
 Nothing ever wrote to `data/output/`, and every run is queryable by its own scenario (8a9d03f).
+Unchecked, an oversized federation failed inside CST's write with a bare pymongo error, after the house datasets were already stored (PR #89).
 
 **Rejected.** JSON and raw files (issue #39).
 A results export (H5 in the archived punch list).
 A silent default for `use_meta_db`: today it falls back to `json`, a leftover from the CST integration that is to be changed (#56 H2).
 
-**Sources.** efdb39a, d20b7c4, PR #48, issue #27, issue #39, 8a9d03f, issue #56, maintainer.
+**Sources.** efdb39a, d20b7c4, PR #48, issue #27, issue #39, 8a9d03f, issue #56, PR #89, issue #91, maintainer.
 
 ### D07: Every run is its own scenario, with provenance
 

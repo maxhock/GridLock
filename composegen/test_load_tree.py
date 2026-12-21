@@ -995,3 +995,30 @@ def test_a_short_profile_in_a_bundle_is_refused(
             layouts=["layout.xlsx"],
             prepare=short_folder,
         )
+
+
+@dataclass
+class _StubFederation:
+    """Just what the size check reads from a CST FederationConfig."""
+
+    federates: dict
+
+    def get_federation_document(self) -> dict:
+        return {"federation": self.federates}
+
+
+def _federation_of(count: int, entry_bytes: int) -> _StubFederation:
+    return _StubFederation(
+        {f"fed_{i}": {"command": "x" * entry_bytes} for i in range(count)}
+    )
+
+
+def test_a_federation_over_mongos_document_limit_is_refused() -> None:
+    federation = _federation_of(count=17_000, entry_bytes=1_000)
+    with pytest.raises(ValueError, match="use_meta_db: json"):
+        load_module._check_federation_fits_store(federation, "mongo")
+
+
+def test_the_size_check_passes_a_small_federation_and_any_json_store() -> None:
+    load_module._check_federation_fits_store(_federation_of(100, 100), "mongo")
+    load_module._check_federation_fits_store(_federation_of(17_000, 1_000), "json")
