@@ -339,6 +339,16 @@ PyPSA is a separate, unwired federate (D37).
 
 **Sources.** 1dd4eb7, PR #9, issue #4, 4c7fc32, PR #71, maintainer.
 
+### D43: Federates that answer each other in one step iterate on a shared base class
+
+**Decision.** `federates/template/iterating.py` holds `IteratingFederate`, a CST `Federate` that asks HELICS for the next time iteratively. HELICS grants the same time again while any federate has published a change, and moves on when none has. The first request of a step is forced to iterate once, so a partner that stayed silent in round 0 cannot let it move on early. The last step iterates too, because CST's loop ends after one round. A step that needs more than 25 rounds raises. Each federate that iterates copies the file. Composegen sets `restrictive_time_policy` on the grid that waits, so it is granted its time only after the iterating federates have settled.
+
+**Why.** CST's loop makes one time request per step, so two federates that depend on each other in one step read each other's value from the step before. The change check is HELICS's own, from the `tolerance` of D42, so the base class has no convergence code of its own. Without the flag on the waiting grid, HELICS granted its time while the others were still iterating: the grid's last meter value was wrong in 100 of 100 runs without it and in 0 of 100 with it.
+
+**Rejected.** Iterating inside each federate with acknowledgement messages, which needed JSON state in both directions and averaged more rounds. Putting the base class into CST now, which waits on CST's maintainers. It may move there later, and the copies then go.
+
+**Sources.** docs/research/helics-premature-done.md, PR #90, maintainer.
+
 ### D22: Federates publish W and VAr; the grid converts
 
 **Decision.** Federates publish power in W and VAr, and the grid divides by 1e6 before writing pandapower's MW and MVAr.

@@ -424,6 +424,16 @@ def test_only_the_grid_waits_for_current_time(generated: Generated) -> None:
     assert waiting == {GRID_ID}
 
 
+def test_the_waiting_grid_is_also_restrictive(generated: Generated) -> None:
+    """Without it HELICS releases the waiting grid before an iterating partner settles."""
+    restrictive = {
+        name
+        for name, fed in generated.federates.items()
+        if fed["HELICS_config"].get("restrictive_time_policy")
+    }
+    assert restrictive == {GRID_ID}
+
+
 def test_compose_has_a_service_per_federate(generated: Generated) -> None:
     services = {
         line[2:-1]

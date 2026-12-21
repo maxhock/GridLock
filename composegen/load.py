@@ -1600,7 +1600,11 @@ def _register_grid_federate(
     """Add one grid federate, with the command that points it at its net.
 
     ``waits`` sets ``wait_for_current_time_update``, which HELICS allows on one
-    federate federation-wide (see ``_grid_waits_for_current_time``).
+    federate federation-wide (see ``_grid_waits_for_current_time``). The same federate
+    gets ``restrictive_time_policy``: without it HELICS grants the waiting grid its
+    time while a federate that iterates is still settling, and the grid's last meter
+    value is wrong (100 of 100 runs without the flag, 0 of 100 with it; see
+    docs/research/helics-premature-done.md). Its cost is more cautious time grants.
     """
     from cosim_toolbox.sims import FederateConfig
 
@@ -1612,6 +1616,7 @@ def _register_grid_federate(
         fed_name,
         period=ctx.time_step,
         wait_for_current_time_update=waits,
+        restrictive_time_policy=waits,
     )
     ctx.federation.add_federate_config(fed)
 
@@ -2144,6 +2149,7 @@ def load_tree_cst_outputs(transformed: TransformedConfig) -> None:
                 node.identifier,
                 period=time_step,
                 wait_for_current_time_update=(node_class == "grid" and grid_waits),
+                restrictive_time_policy=(node_class == "grid" and grid_waits),
             )
             federation.add_federate_config(fed)
 
