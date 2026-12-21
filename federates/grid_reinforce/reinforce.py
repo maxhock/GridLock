@@ -522,9 +522,16 @@ def _reinforce_line_overload(
 def _reinforce_overloading(
     net: pp.pandapowerNet, settings: Settings, state: State, time: float
 ) -> list[Measure]:
+    trafos = overloaded(net, "trafo", settings)
+    # One station's units share its load, so a measure on one relieves the
+    # others; reinforcing every row from the same power flow made the result
+    # depend on whether the station is one row with parallel=2 or two rows.
+    # The worst row per station goes now, the loop re-solves for the rest.
+    stations = net.trafo.loc[trafos.index, ["hv_bus", "lv_bus"]]
+    worst = trafos[~stations.duplicated(keep="first")]
     measures = [
         _reinforce_trafo_overload(net, int(idx), rel, settings, time)
-        for idx, rel in overloaded(net, "trafo", settings).items()
+        for idx, rel in worst.items()
     ]
     measures += [
         _reinforce_line_overload(net, int(idx), rel, settings, state, time)
@@ -545,43 +552,68 @@ def _has_overloading(net: pp.pandapowerNet, settings: Settings) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _energized_trafos(net: pp.pandapowerNet, busbar: int) -> list[int]:
+    """In-service transformers feeding a busbar, less those switched off.
+
+    An open transformer switch leaves ``in_service`` true, so a standby unit
+    would otherwise be reinforced while carrying nothing.
+    """
+    switch = net.switch
+    open_trafos = set(
+        switch.loc[(switch["et"] == "t") & ~switch["closed"].astype(bool), "element"]
+    )
+    feeding = (net.trafo["lv_bus"] == busbar) & net.trafo["in_service"].astype(bool)
+    return [int(i) for i in net.trafo.index[feeding] if i not in open_trafos]
+
+
 def _reinforce_station_voltage(
     net: pp.pandapowerNet, busbar: int, deviation: float, time: float
 ) -> Measure:
-    """One more standard transformer at a station whose busbar is off."""
-    trafos = net.trafo.index[
-        (net.trafo["lv_bus"] == busbar) & net.trafo["in_service"].astype(bool)
-    ]
-    std_type = _standard_trafo(net, int(trafos[0]))
-    # A station that started non-standard got a standard transformer beside
-    # it the first time; later rounds add to that one rather than another row.
-    standard = [i for i in trafos if net.trafo.at[i, "std_type"] == std_type]
-    idx = int(standard[0]) if standard else int(trafos[0])
-    if net.trafo.at[idx, "std_type"] == std_type:
-        net.trafo.at[idx, "parallel"] = int(net.trafo.at[idx, "parallel"]) + 1
-    else:
-        # A parallel row only multiplies its own type, so a non-standard
-        # station gets a separate standard transformer beside it.
-        idx = int(
-            pp.create_transformer(
-                net,
-                int(net.trafo.at[idx, "hv_bus"]),
-                busbar,
-                std_type,
-                name=f"{_name(net.trafo, idx)} reinforced".strip(),
-            )
+    """One more standard transformer at a station whose busbar is off.
+
+    A station of standard units gets one more on that row. A station whose
+    units are not standard has them converted to the standard type, one unit
+    more than their rating needs: a standard unit beside them would differ
+    in tap position, and maybe phase shift, and drive circulating current
+    between them, and a tap controller would only move the old unit.
+    """
+    trafos = _energized_trafos(net, busbar)
+    if not trafos:
+        raise UnresolvedViolation(
+            f"Voltage issue at busbar {busbar}, but no energised transformer "
+            f"feeds it: every one is out of service or behind an open switch."
         )
+    std_type = _standard_trafo(net, trafos[0])
+    standard = [i for i in trafos if net.trafo.at[i, "std_type"] == std_type]
+    if standard:
+        idx = standard[0]
+        net.trafo.at[idx, "parallel"] = int(net.trafo.at[idx, "parallel"]) + 1
+        action, added = "parallel_standard", 1
+    else:
+        idx = trafos[0]
+        std_sn = float(pp.load_std_type(net, std_type, "trafo")["sn_mva"])
+        added = 0  # every converted unit is a new one, paid for in full
+        for i in trafos:
+            rating = float(net.trafo.at[i, "sn_mva"]) * int(net.trafo.at[i, "parallel"])
+            units = math.ceil(rating / std_sn) + (1 if i == idx else 0)
+            pp.change_std_type(net, i, std_type, element="trafo")
+            # change_std_type keeps the old tap position, which means
+            # something else on the new tap range.
+            net.trafo.at[i, "tap_pos"] = net.trafo.at[i, "tap_neutral"]
+            net.trafo.at[i, "parallel"] = units
+            added += units
+        action = "replace_by_standard"
     return Measure(
         time=time,
         element="trafo",
         index=idx,
         name=_name(net.trafo, idx),
-        action="parallel_standard",
+        action=action,
         reason="voltage",
         severity=float(deviation),
-        added=1,
+        added=added,
         std_type=std_type,
-        cost_keur=_trafo_cost(net, idx, 1),
+        cost_keur=_trafo_cost(net, idx, added),
     )
 
 

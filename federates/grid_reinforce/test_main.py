@@ -264,16 +264,64 @@ def test_mv_feeder_without_a_split_point_reinforces_its_path() -> None:
     assert not needs_reinforcement(net, SETTINGS)
 
 
-def test_station_that_started_non_standard_grows_its_standard_transformer() -> None:
+def test_non_standard_station_is_converted_not_paralleled() -> None:
+    # A tap controller left the old unit off neutral; a standard unit beside
+    # it at neutral would drive current round the pair.
     net = lv_net(feeder_buses=0, p_mw=0.0, trafo="0.25 MVA 20/0.4 kV")
+    net.trafo.at[0, "tap_pos"] = 2
 
     first = _reinforce_station_voltage(net, 1, 0.02, time=0)
+
+    assert len(net.trafo) == 1
+    assert net.trafo.at[0, "std_type"] == "0.63 MVA 20/0.4 kV"
+    assert net.trafo.at[0, "tap_pos"] == net.trafo.at[0, "tap_neutral"]
+    # 0.25 MVA needs one 0.63 MVA unit, and the measure adds one more.
+    assert (first.action, first.added, net.trafo.at[0, "parallel"]) == (
+        "replace_by_standard",
+        2,
+        2,
+    )
+    assert first.cost_keur == pytest.approx(20.0)
+
     second = _reinforce_station_voltage(net, 1, 0.02, time=900)
 
-    assert first.index == second.index
-    assert len(net.trafo) == 2
-    assert net.trafo.at[first.index, "std_type"] == "0.63 MVA 20/0.4 kV"
-    assert net.trafo.at[first.index, "parallel"] == 2
+    assert (second.index, second.added, net.trafo.at[0, "parallel"]) == (0, 1, 3)
+
+
+def test_station_voltage_skips_a_transformer_behind_an_open_switch() -> None:
+    net = lv_net(feeder_buses=0, p_mw=0.0)
+    standby = pp.create_transformer(net, 0, 1, "0.63 MVA 20/0.4 kV")
+    pp.create_switch(net, 1, standby, et="t", closed=False)
+    net.trafo = net.trafo.loc[[standby, 0]]  # the standby is listed first
+
+    measure = _reinforce_station_voltage(net, 1, 0.02, time=0)
+
+    assert measure.index == 0
+    assert net.trafo.at[standby, "parallel"] == 1
+
+
+def test_station_voltage_without_a_live_transformer_is_named() -> None:
+    net = lv_net(feeder_buses=0, p_mw=0.0)
+    pp.create_switch(net, 1, 0, et="t", closed=False)
+
+    with pytest.raises(UnresolvedViolation, match="no energised transformer"):
+        _reinforce_station_voltage(net, 1, 0.02, time=0)
+
+
+def test_parallel_rows_of_one_station_are_reinforced_like_one_row() -> None:
+    # Two 250 kVA rows at about 120 % need one more unit, as one row with
+    # parallel=2 would; reinforcing both rows from one power flow bought two.
+    rows = lv_net(feeder_buses=0, p_mw=0.58, trafo="0.25 MVA 20/0.4 kV")
+    pp.create_transformer(rows, 0, 1, "0.25 MVA 20/0.4 kV")
+    one = lv_net(feeder_buses=0, p_mw=0.58, trafo="0.25 MVA 20/0.4 kV")
+    one.trafo.at[0, "parallel"] = 2
+    for net in (rows, one):
+        pp.runpp(net)
+    assert rows.res_trafo["loading_percent"].min() > 110
+
+    added = [sum(m.added for m in run(net)[0]) for net in (rows, one)]
+
+    assert added[0] == added[1] == 1
 
 
 def test_standard_transformer_must_match_the_windings() -> None:

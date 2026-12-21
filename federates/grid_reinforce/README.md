@@ -19,10 +19,11 @@ Each of these loops stops after `max_iterations` rounds; if a limit is still vio
 |---|---|
 | Transformer overloaded, and one more of its kind covers the missing power | `parallel` + 1 |
 | Transformer overloaded beyond that | replaced by as many standard transformers as the load needs |
+| Several transformer rows of one station overloaded | only the worst row per pass; the power flow is solved again before the next, so a station gets the same measures whether it is stored as one row or several |
 | Standard line overloaded | parallel standard lines, `ceil(overload × parallel)` |
 | Single non-standard cable overloaded by less than 2× | one parallel cable of its own type |
 | Any other line overloaded | replaced by as many parallel standard lines as carry its load |
-| Station busbar voltage out of band | one more standard transformer, added to a standard one already there |
+| Station busbar voltage out of band | one more standard transformer on the station's standard row; a station without one has its units converted to the standard type, one unit more than their rating needs |
 | HV/MV busbar out of band (`voltage_band: flat` only) | the same, before any MV feeder measure, since no cable can move the busbar every feeder starts at |
 | Feeder voltage out of band | the line into the bus at 2/3 of the way to the farthest critical bus is reattached to the station busbar as a standard line over the whole distance |
 | ... and that bus is the feeder's first, or no bus from there to the end may be split at | lines on the path are reinforced one at a time, best R·I gain per kEUR first, until half the excess drop is gone; the next round takes the rest |
@@ -50,6 +51,11 @@ Earthwork is paid once per line; a second cable in the same trench costs only th
   GridLock's MV nets often stand in for a station with a load, so a load bus counts too.
   A closed bus-bus switch on a feeder, such as a busbar coupler, is crossed but never reinforced or rerouted, since there is no cable in it.
   A line switch at the end a split moves goes along to the station busbar.
+- **A non-standard station is converted, not added to.**
+  eDisGo puts a standard transformer beside the existing one.
+  In pandapower that second row has its own tap position and vector group (the 0.25 MVA type is Yzn5, the standard 0.63 MVA one Dyn5), so current would circulate between them, and a tap controller would move only the old one.
+  Converting costs every unit as new, more than eDisGo charges.
+- Transformers behind an open transformer switch are left alone, as their `in_service` flag does not show that they carry nothing.
 - Three-winding transformers, impedances and HV buses are not checked; nor is N-1.
 
 ### Limits of reacting during the run

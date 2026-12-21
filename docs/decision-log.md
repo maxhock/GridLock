@@ -368,6 +368,7 @@ Its published loading and voltage metrics are taken before the step's measures, 
 MV voltage limits are relative to the feeding busbar rather than absolute.
 With `voltage_band: flat`, where the busbar has an absolute band too, an HV/MV busbar out of band gets another transformer before any MV feeder measure.
 The whole sequence repeats until no limit is broken, and the run fails rather than publish a net that still violates one.
+A station whose transformers are not standard has them converted to the standard type for a voltage measure, rather than getting a standard unit beside them.
 
 **Why.** Nothing checked loading or voltage limits, so a run with an overloaded feeder completed without a word, and studies with more PV, heat pumps or EV charging need to know what has to be expanded and at what cost (issue #83).
 Pandapower's own tooling offers only `runpm_tnep`, a Julia-backed optimisation over candidate lines at a single operating point, and the automated planning of its developers is the separate pandapower Pro; eDisGo implements the measures German DSOs use, with a published catalogue and costs, but on PyPSA and under AGPL-3.0, so its rules are reimplemented on pandapower rather than imported.
@@ -383,6 +384,7 @@ Calling eDisGo on a converted net, for the second grid model and the licence.
 A new `grid_reinforce` class, for the branches it would touch.
 eDisGo's absolute MV band.
 One report per federate, overwritten by each run.
+A standard transformer beside a non-standard one, as eDisGo does, which in pandapower can differ in tap position and vector group and drive circulating current.
 
 **Sources.** issue #83, maintainer.
 
