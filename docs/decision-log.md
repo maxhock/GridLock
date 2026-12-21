@@ -322,7 +322,7 @@ A shared interface file copied into every image.
 A `from`/`to` class on every value: it ties a file to the classes known today, and the tree already says who the neighbours are.
 One `add_group` for publisher and subscriber: the subscriber would get the publisher's tolerance in its own unit.
 
-**Sources.** Max (meetings of 4 and 8 December), Stefan, PR #90.
+**Sources.** 1ed3835, PR #90, maintainer.
 
 ## Grid physics
 

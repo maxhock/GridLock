@@ -330,7 +330,12 @@ Federates never build these themselves — they discover them from the CST feder
 The topics, types and units in this table come from each federate's `federates/<image>/interface.yaml`.
 composegen refuses a pair whose interfaces do not fit, for instance a unit that cannot convert.
 Only a link in an iteration loop gets a `tolerance`; the shipped interfaces set none.
+A `tolerance` is an absolute value in the publisher's unit, not an exponent: with `0.1` on a W output, 1500.05 W after 1500 W is not sent.
+A federate class with no `interface.yaml` (a `recorder`) declares nothing and is wired as before.
 The schema is in `composegen/interface.py`.
+
+A house's `state` comes from the house interface. Its `control` comes from the HEMS when there is one; without a HEMS the grid publishes a placeholder `control` for the house, because no federate class stands behind it.
+A child that is not placed on a load index gets only `<child id>/voltage` from the grid.
 
 Every grid publishes what its slack draws from upstream: the sum of `res_ext_grid.p_mw` / `q_mvar`, positive = drawn, losses inside the grid included.
 A nested grid publishes it on its parent's `load_<idx>` keys (see [Coupling contract](#coupling-contract)); the root grid publishes it on the bare keys above, which nothing in the federation subscribes to and which exist to be recorded.

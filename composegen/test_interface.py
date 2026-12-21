@@ -313,3 +313,16 @@ def test_the_template_names_are_the_ones_its_code_looks_for() -> None:
 
     assert [i.name for i in template.inputs] == [module._INPUT_SUFFIX]
     assert module._OUTPUT_SUFFIX in [o.name for o in template.outputs]
+
+
+def test_a_class_without_an_interface_is_wired_as_before() -> None:
+    """A recorder has no `interface.yaml`: it declares no records and must not fail."""
+    from cosim_toolbox.sims import FederateConfig, FederationConfig
+
+    federation = FederationConfig("S", "A", "F", use_meta_db="json", use_data_db="csv")
+    for name in ("g", "r"):
+        federation.add_federate_config(FederateConfig(name, period=1))
+
+    keys = load._wire_grid_child(federation, "g", "r", "recorder_0", "recorder")
+
+    assert keys == []
