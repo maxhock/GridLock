@@ -33,7 +33,6 @@ def run(tmp_path, port, consumer="toy:Consumer", max_rounds=60):
             "clock": clock,
             "max_rounds": max_rounds,
             "peers": [n for n in names if n != name],
-            "results": str(tmp_path / f"{name}.csv"),
             "instances": [
                 {
                     "name": name,
@@ -49,17 +48,20 @@ def run(tmp_path, port, consumer="toy:Consumer", max_rounds=60):
                 }
             ],
         }
-        path = tmp_path / f"{name}.json"
+        path = tmp_path / "spec" / f"{name}.json"
+        path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(spec))
-        command = [sys.executable, "-m", "gridlock_sdk", str(path)]
-        procs.append(
-            subprocess.Popen(
-                [*command, "--broker-port", str(port)],
-                env={**os.environ, "PYTHONPATH": str(HERE)},
-                stderr=subprocess.PIPE,
-                text=True,
+        ports = ["--broker", f"127.0.0.1:{port}", "--port", str(port + 2 + len(procs))]
+        with (tmp_path / f"{name}.csv").open("w") as results:
+            procs.append(
+                subprocess.Popen(
+                    [sys.executable, "-m", "gridlock_sdk", str(path), *ports],
+                    env={**os.environ, "PYTHONPATH": str(HERE)},
+                    stdout=results,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
             )
-        )
     try:
         errors = [p.communicate(timeout=30)[1] for p in procs]
     finally:

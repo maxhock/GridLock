@@ -12,6 +12,14 @@ from pathlib import Path
 from gridlock.environments import Environments
 from gridlock.errors import ExperimentError, RunError
 from gridlock.experiment import Experiment, load_experiment
+from gridlock.export import (
+    DATABASE_URL,
+    LiveExport,
+    check_database,
+    database_url,
+    export_run,
+)
+from gridlock.machines.fleet import open_fleet
 from gridlock.manifests import SOURCE_KEYS, Field, load_manifests
 from gridlock.planning import Instance, ranges
 from gridlock.prepare import Plan, prepare_run
@@ -23,6 +31,8 @@ SIMULATORS = ROOT / "simulators"
 DATA = ROOT / "data"
 RUNS = ROOT / "runs"
 CACHE = ROOT / "cache" / "infdb"
+
+log = logging.getLogger(__name__)
 
 BAD_EXPERIMENT, FAILED_RUN, INTERRUPTED = 2, 1, 130
 
@@ -82,6 +92,12 @@ def _parser() -> argparse.ArgumentParser:
     summary = commands.add_parser("summary", help="show the key figures of a run")
     summary.add_argument("run_dir", type=Path)
     summary.set_defaults(command=_summary)
+
+    export = commands.add_parser(
+        "export", help=f"write completed runs into the database {DATABASE_URL}"
+    )
+    export.add_argument("run_dirs", type=Path, nargs="+", metavar="RUN_DIR")
+    export.set_defaults(command=_export)
     return parser
 
 
@@ -91,6 +107,9 @@ def _load(path: Path) -> Experiment:
 
 def _run(args: argparse.Namespace) -> None:
     experiment = _load(args.experiment)
+    url = database_url()
+    if url:
+        check_database(url)
     python_for = Environments()
     run_dir = create_run_dir(args.runs_dir, experiment.name)
     print(f"Preparing {run_dir}")
@@ -104,22 +123,39 @@ def _run(args: argparse.Namespace) -> None:
     count = sum(len(process.instances) for process in plan.processes)
     print(f"Running {count} instances in {len(plan.processes)} processes")
     record = RunRecord(run_dir, plan)
+    live = LiveExport(run_dir, url) if url else None
     try:
-        run_processes(
-            *(plan.processes, plan.specs, python_for, run_dir / "logs"),
-            timeout_s=args.timeout,
-            progress=_progress_printer(),
-        )
+        with open_fleet(
+            experiment.machines, plan.processes, python_for, run_dir
+        ) as fleet:
+            if fleet.several:
+                record.place({name: m.name for name, m in fleet.places.items()})
+            run_processes(
+                *(plan.processes, fleet, run_dir), args.timeout, _progress_printer()
+            )
         merge_results(run_dir, experiment.clock)
-    except KeyboardInterrupt:
-        record.finish("aborted")
-        raise
     except BaseException as error:
-        record.finish("failed", str(error))
+        if isinstance(error, KeyboardInterrupt):
+            record.finish("aborted")
+        else:
+            record.finish("failed", str(error))
+        if live:
+            _finish_beside_an_error(live)
         raise
     record.finish("completed")
     print("\n".join(summarize(run_dir)))
     print(f"Results are in {run_dir}")
+    if live:
+        live.finish()
+        print(f"The results database has them as {run_dir.name}")
+
+
+def _finish_beside_an_error(live: LiveExport) -> None:
+    """Send what a broken run left; a second error must not hide the first."""
+    try:
+        live.finish()
+    except RunError as error:
+        log.warning("%s", error)
 
 
 def _progress_printer() -> Progress:
@@ -255,3 +291,11 @@ def _infdb(args: argparse.Namespace) -> None:
 
 def _summary(args: argparse.Namespace) -> None:
     print("\n".join(summarize(args.run_dir)))
+
+
+def _export(args: argparse.Namespace) -> None:
+    url = database_url()
+    if not url:
+        raise RunError(f"set {DATABASE_URL} in the environment or in {ROOT / '.env'}")
+    for run_dir in args.run_dirs:
+        print(f"{run_dir.resolve().name}: {export_run(run_dir, url)} rows")

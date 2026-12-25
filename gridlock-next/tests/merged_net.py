@@ -22,6 +22,8 @@ def read_grids(run_dir):
     """Return the spec of every grid instance, parents first."""
     specs = [json.loads(p.read_text()) for p in run_dir.glob("spec/grid-*.json")]
     grids = {i["name"]: i for spec in specs for i in spec["instances"]}
+    for grid in grids.values():
+        grid["files"]["net"] = str(run_dir / grid["files"]["net"])
     return dict(sorted(grids.items(), key=lambda item: item[0].count("/")))
 
 
@@ -29,7 +31,7 @@ def merge(grids):
     """Join all nets with closed bus-bus switches; return each grid's loads in it."""
     merged, loads = None, {}
     for name, spec in grids.items():
-        net = pp.from_json(spec["config"]["net"])
+        net = pp.from_json(spec["files"]["net"])
         if merged is None:
             merged, loads[name] = net, {i: i for i in net.load.index}
             continue

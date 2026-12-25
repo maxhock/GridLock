@@ -1,5 +1,7 @@
 """Whole runs of the shipped experiments with the real simulators."""
 
+import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -124,3 +126,54 @@ def test_shipped_experiments_run(name, tmp_path):
     run_dir = run(name, tmp_path / name, duration="2h")
     check_balance(run_dir, tolerance=0.5)
     assert len(wide(run_dir)) == 8
+
+
+SSH = """#!/usr/bin/env bash
+# Stands in for ssh: ends options, picks the host, runs the command in its "home".
+host="${@: -2:1}" command="${@: -1}"
+export HOME="$HOSTS/$host" SSH_CONNECTION="127.0.0.1 1 127.0.0.1 22"
+mkdir -p "$HOME" && cd "$HOME" && exec sh -c "$command"
+"""
+SRUN = """#!/usr/bin/env bash
+while [[ "$1" == --* ]]; do shift; done
+exec "$@"
+"""
+SCONTROL = """#!/usr/bin/env bash
+if [[ "$2" == hostnames ]]; then printf 'n1\\nn2\\n'; else echo "NodeAddr=127.0.0.1"; fi
+"""
+
+
+@pytest.fixture
+def commands(tmp_path, monkeypatch):
+    """Stand-ins for ssh and SLURM; docs/machines.md tells what was tried for real."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    for name, script in (("ssh", SSH), ("srun", SRUN), ("scontrol", SCONTROL)):
+        (folder / name).write_text(script)
+        (folder / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
+    monkeypatch.setenv("HOSTS", str(tmp_path / "hosts"))
+    # The "hosts" have a home of their own, but may use what uv has here.
+    for variable, kind in (
+        ("UV_CACHE_DIR", "cache"),
+        ("UV_PYTHON_INSTALL_DIR", "python"),
+    ):
+        found = subprocess.run(["uv", kind, "dir"], capture_output=True, text=True)
+        monkeypatch.setenv(variable, found.stdout.strip())
+    monkeypatch.setenv("SLURM_JOB_ID", "1")
+    monkeypatch.setenv("SLURM_JOB_NODELIST", "n[1-2]")
+    return tmp_path / "hosts"
+
+
+def test_several_machines_give_the_same_results(tmp_path, commands):
+    alone = results(run("local-grid", tmp_path / "alone", duration="3h"))
+    ssh = {"via": "ssh", "hosts": ["here", "sim1", "sim2"]}
+    for name, machines in (("ssh", ssh), ("slurm", "slurm")):
+        folder = tmp_path / name
+        run_dir = run("local-grid", folder, duration="3h", machines=machines)
+        pd.testing.assert_frame_equal(alone, results(run_dir), check_exact=True)
+        places = json.loads((run_dir / "run.json").read_text())["machines"]
+        assert len(set(places.values())) == (3 if name == "ssh" else 2)
+    for host in ("sim1", "sim2"):
+        assert list((commands / host / ".gridlock/code").iterdir())
+        assert not list((commands / host / ".gridlock/runs").iterdir())

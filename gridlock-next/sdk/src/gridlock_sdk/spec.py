@@ -1,4 +1,8 @@
-"""Read the process spec the core wrote (see docs/architecture.md, "Process spec")."""
+"""Read the process spec the core wrote (see docs/architecture.md, "Process spec").
+
+A spec lies in `<run directory>/spec/`. Its paths are relative to the run directory,
+which may have been copied to another machine.
+"""
 
 import csv
 import importlib
@@ -49,7 +53,6 @@ class ProcessSpec:
     clock: Clock
     max_rounds: int
     peers: tuple[str, ...]
-    results: Path
     instances: tuple[InstanceSpec, ...]
 
     def model_class(self) -> type[Model]:
@@ -76,13 +79,18 @@ def read_spec(path: Path) -> ProcessSpec:
         clock=clock,
         max_rounds=int(raw["max_rounds"]),
         peers=tuple(raw["peers"]),
-        results=Path(raw["results"]),
-        instances=tuple(_instance(i, clock, tables) for i in raw["instances"]),
+        instances=tuple(
+            _instance(i, clock, path.resolve().parents[1], tables)
+            for i in raw["instances"]
+        ),
     )
 
 
 def _instance(
-    raw: dict[str, Any], clock: Clock, tables: dict[str, dict[str, list[float]]]
+    raw: dict[str, Any],
+    clock: Clock,
+    run_dir: Path,
+    tables: dict[str, dict[str, list[float]]],
 ) -> InstanceSpec:
     inputs = {
         port: InputPort(p["type"] == "json", bool(p.get("wait")), tuple(p["sources"]))
@@ -96,12 +104,13 @@ def _instance(
     series = {}
     for field, table_path in raw.get("series", {}).items():
         if table_path not in tables:
-            tables[table_path] = _read_table(Path(table_path))
+            tables[table_path] = _read_table(run_dir / table_path)
         series[field] = tables[table_path]
         _check_length(raw["name"], field, series[field], clock.steps + forecast_steps)
+    files = {key: str(run_dir / path) for key, path in raw.get("files", {}).items()}
     context = Context(
         name=raw["name"],
-        config=raw["config"],
+        config=raw["config"] | files,
         clock=clock,
         forecast_steps=forecast_steps,
         series=series,

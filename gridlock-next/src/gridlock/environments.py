@@ -18,16 +18,28 @@ _ONE_THREAD = (
     *("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"),
     *("NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "NUMBA_NUM_THREADS"),
 )
+PROCESS_VARIABLES = dict.fromkeys(_ONE_THREAD, "1") | {
+    "PYTHONUNBUFFERED": "1",
+    # Tells where a solver library crashed the interpreter.
+    "PYTHONFAULTHANDLER": "1",
+}
+"""What every simulator process gets, on any machine."""
+
 # Set by `uv run gridlock` or a shell; they would leak our packages into a simulator.
 _OURS = ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "PYTHONPATH", "PYTHONHOME")
+
+# Access data of the databases only the core talks to.
+_SECRETS = ("INFDB_", "GRIDLOCK_")
 
 
 def child_environment() -> dict[str, str]:
     """Return the environment variables for a process of a simulator."""
-    env = {key: value for key, value in os.environ.items() if key not in _OURS}
-    # The fault handler tells where a solver library crashed the interpreter.
-    ours = {"PYTHONUNBUFFERED": "1", "PYTHONFAULTHANDLER": "1"}
-    return env | dict.fromkeys(_ONE_THREAD, "1") | ours
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in _OURS and not key.startswith(_SECRETS)
+    }
+    return env | PROCESS_VARIABLES
 
 
 def python_in(project: Path) -> Path:

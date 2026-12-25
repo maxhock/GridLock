@@ -18,10 +18,14 @@ def names(plan: Plan):
     return [i.name for root in plan.roots for i in root.walk()]
 
 
+def specs_of(plan):
+    folder = plan.experiment.path.parent / "run" / "spec"
+    return {path.stem: json.loads(path.read_text()) for path in folder.iterdir()}
+
+
 def spec_of(plan, instance):
     """Return an instance as its process will read it, and the process."""
-    for path in plan.specs.values():
-        process = json.loads(path.read_text())
+    for process in specs_of(plan).values():
         for entry in process["instances"]:
             if entry["name"] == instance:
                 return entry, process
@@ -104,7 +108,7 @@ def test_wiring_of_three_grid_levels(workshop):
 
     root, process = spec_of(plan, "hv")
     assert process["process"] == "toy-grid-0"
-    assert set(process["peers"]) == plan.specs.keys() - {"toy-grid-0"}
+    assert set(process["peers"]) == specs_of(plan).keys() - {"toy-grid-0"}
     assert root["inputs"] == {
         f"load_{i}/{quantity}": {
             "type": "double",
@@ -170,7 +174,9 @@ def test_wiring_of_a_site_with_a_controller(workshop):
         }
     }
     assert controller["config"]["horizon"] == controller["forecast_steps"] == 3
-    price = Path(controller["series"]["price"]).read_text().split()
+    price = (
+        (workshop.folder / "run" / controller["series"]["price"]).read_text().split()
+    )
     assert len(price) == 1 + 4 + 3
     controlled, _ = spec_of(plan, "lv/home_1/a")
     assert controlled["inputs"]["setpoint_w"]["wait"] is True
@@ -190,7 +196,7 @@ def test_without_a_controller_nobody_publishes_a_state(workshop):
 def test_every_input_is_published_by_another_process(workshop):
     plan = workshop.plan(three_levels(workshop), processes={"toy-home": 3})
     publisher = {}
-    specs = [json.loads(path.read_text()) for path in plan.specs.values()]
+    specs = list(specs_of(plan).values())
     for process in specs:
         for instance in process["instances"]:
             for output in instance["outputs"].values():
@@ -211,7 +217,7 @@ def test_clones_share_one_prepared_net(workshop):
         (workshop.folder / "run/nets/toy-grid.request.json").read_text()
     )
     assert len(request["nets"]) == 3
-    grids = {spec_of(plan, f"hv/mv_{i}/lv_7")[0]["config"]["net"] for i in (4, 5)}
+    grids = {spec_of(plan, f"hv/mv_{i}/lv_7")[0]["files"]["net"] for i in (4, 5)}
     assert len(grids) == 1
 
 
@@ -356,7 +362,7 @@ def test_demand_series_are_converted_and_cover_the_forecast(workshop, fake_infdb
         )
     )
     path = spec_of(plan, "lv_80331_1_1/home_1")[0]["series"]["profile"]
-    assert Path(path).read_text().split() == [
+    assert (workshop.folder / "run" / path).read_text().split() == [
         # InfDB's times are UTC, the run's an hour ahead.
         *("power_w,gain", *["1000.0,1.0"] * 2, *["2000.0,1.0"] * 4)
     ]

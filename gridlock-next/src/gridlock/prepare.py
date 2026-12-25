@@ -1,6 +1,5 @@
 """Everything that happens before the first process starts."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,7 +17,6 @@ class Plan:
     experiment: Experiment
     roots: list[Instance]
     processes: list[Process]
-    specs: Mapping[str, Path]
 
 
 def prepare_run(
@@ -36,7 +34,7 @@ def prepare_run(
     write_data(roots, experiment, run_dir / "series", cache_dir)
     processes = group(roots, experiment.processes)
     wiring = Wiring(roots, experiment.convergence)
-    specs = write_specs(
+    write_specs(
         processes, wiring, experiment.clock, experiment.convergence.max_rounds, run_dir
     )
-    return Plan(experiment, roots, processes, specs)
+    return Plan(experiment, roots, processes)

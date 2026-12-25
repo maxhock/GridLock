@@ -64,6 +64,11 @@ class RunRecord:
         }
         self._write()
 
+    def place(self, machines: Mapping[str, str]) -> None:
+        """Record the machine of every process."""
+        self._content["machines"] = dict(machines)
+        self._write()
+
     def finish(self, status: str, error: str | None = None) -> None:
         """Record how the run ended: completed, failed or aborted."""
         self._content |= {"status": status, "finished": _now()}
@@ -109,6 +114,8 @@ def merge_results(run_dir: Path, clock: Clock) -> Path:
     The order does not depend on how instances were spread over processes.
     """
     files = sorted((run_dir / "results").glob("*.csv"))
+    for file in files:
+        _check_complete(file, clock.steps)
     types = {
         "step": pa.int64(),
         "instance": pa.string(),
@@ -126,6 +133,16 @@ def merge_results(run_dir: Path, clock: Clock) -> Path:
     path = run_dir / RESULTS
     pq.write_table(table, path)
     return path
+
+
+def _check_complete(file: Path, steps: int) -> None:
+    """Refuse results that lost their end on the way from another machine."""
+    with file.open("rb") as handle:
+        handle.seek(max(0, file.stat().st_size - 4096))
+        end = handle.read()
+    last = end.splitlines()[-1] if end else b""
+    if not end.endswith(b"\n") or not last.startswith(f"{steps - 1},".encode()):
+        raise RunError(f"{file} does not reach the last step, {steps - 1}")
 
 
 def summarize(run_dir: Path) -> Iterator[str]:

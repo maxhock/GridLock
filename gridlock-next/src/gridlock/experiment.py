@@ -12,6 +12,7 @@ from typing import Any
 
 from gridlock.clock import Clock, read_clock
 from gridlock.errors import Problems
+from gridlock.machines.config import MachinesConfig, read_machines
 from gridlock.manifests import SOURCE_KEYS, Field, Manifest, existing_file
 from gridlock.series import InfdbSeries, SeriesSource, align_series, parse_series
 from gridlock.strict_yaml import read_yaml
@@ -26,7 +27,7 @@ NET_SUFFIXES = (".json", ".xlsx")
 _NAME = re.compile(r"[A-Za-z0-9_-]+")
 _TOP_KEYS = {
     *("name", "start", "duration", "end", "step", "data"),
-    *("convergence", "processes", "federation"),
+    *("convergence", "processes", "machines", "federation"),
 }
 _NODE_KEYS = {"id", "type", "config", "placement", "children"}
 _QUERY_KEYS = {"plz", "kcid", "bcid", "version"}
@@ -109,6 +110,7 @@ class Experiment:
     clock: Clock
     convergence: Convergence
     processes: Mapping[str, int]
+    machines: MachinesConfig
     root: Node
 
     def manifests(self) -> dict[str, Manifest]:
@@ -140,12 +142,15 @@ def load_experiment(
     if root and root.role != "grid":
         problems.add(root.path, f"the top node must be a grid, not a {root.role}")
     processes = _read_processes(raw.get("processes", {}), root, problems)
+    machines = read_machines(raw.get("machines"), problems)
     if root and clock:
         _check_series(root, clock, problems)
         _check_infdb_use(root, problems)
     problems.raise_if_any()
     assert isinstance(name, str) and clock and root
-    return Experiment(path.resolve(), name, clock, convergence, processes, root)
+    return Experiment(
+        path.resolve(), name, clock, convergence, processes, machines, root
+    )
 
 
 def _read_convergence(raw: object, problems: Problems) -> Convergence:

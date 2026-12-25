@@ -1,5 +1,6 @@
 """From instances to processes: ports, keys and the spec file of each process."""
 
+import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -114,17 +115,25 @@ def group(roots: Sequence[Instance], processes: Mapping[str, int]) -> list[Proce
     return result
 
 
+def spec_file(process: str) -> str:
+    """Return where the spec of a process is in the run directory."""
+    return f"spec/{process}.json"
+
+
 def write_specs(
     processes: Sequence[Process],
     wiring: Wiring,
     clock: Clock,
     max_rounds: int,
     run_dir: Path,
-) -> dict[str, Path]:
-    """Write the spec file of every process; return the paths by process name."""
-    folder = run_dir / "spec"
-    folder.mkdir(parents=True, exist_ok=True)
-    paths = {}
+) -> None:
+    """Write the spec file of every process, with every file it names beside it.
+
+    Paths in a spec are relative to the run directory, which can then be copied to
+    another machine.
+    """
+    (run_dir / "spec").mkdir(parents=True, exist_ok=True)
+    copies = _Copies(run_dir)
     for process in processes:
         spec = {
             "process": process.name,
@@ -137,20 +146,52 @@ def write_specs(
             },
             "max_rounds": max_rounds,
             "peers": [p.name for p in processes if p is not process],
-            "results": str(run_dir / "results" / f"{process.name}.csv"),
             "instances": [
                 {
                     "name": instance.name,
-                    "config": instance.config,
+                    **_config(instance, run_dir, copies),
                     "forecast_steps": instance.node.forecast_steps,
-                    "series": {k: str(path) for k, path in instance.series.items()},
+                    "series": {
+                        key: path.relative_to(run_dir).as_posix()
+                        for key, path in instance.series.items()
+                    },
                     "inputs": wiring.ports[instance.name].inputs,
                     "outputs": wiring.ports[instance.name].outputs,
                 }
                 for instance in process.instances
             ],
         }
-        path = folder / f"{process.name}.json"
+        path = run_dir / spec_file(process.name)
         path.write_text(json.dumps(spec, indent=1), encoding="utf-8")
-        paths[process.name] = path
-    return paths
+
+
+def _config(instance: Instance, run_dir: Path, copies: "_Copies") -> dict[str, Any]:
+    """Split an instance's config into values, and paths in the run directory."""
+    fields = instance.node.manifest.config
+    config = dict(instance.config)
+    files = {
+        key: copies.add(Path(config.pop(key)))
+        for key, value in instance.config.items()
+        if key in fields and fields[key].kind == "file" and value is not None
+    }
+    if instance.net:
+        files["net"] = Path(config.pop("net")).relative_to(run_dir).as_posix()
+    return {"config": config, "files": files}
+
+
+class _Copies:
+    """Copies files into the run directory, each content once."""
+
+    def __init__(self, run_dir: Path) -> None:
+        self._folder = run_dir / "files"
+        self._names: dict[Path, str] = {}
+
+    def add(self, source: Path) -> str:
+        """Return the path of the copy, relative to the run directory."""
+        if source not in self._names:
+            content = source.read_bytes()
+            name = f"{hashlib.sha256(content).hexdigest()[:12]}_{source.name}"
+            self._folder.mkdir(exist_ok=True)
+            (self._folder / name).write_bytes(content)
+            self._names[source] = f"{self._folder.name}/{name}"
+        return self._names[source]

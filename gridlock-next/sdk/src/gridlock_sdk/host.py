@@ -4,7 +4,7 @@ import csv
 import logging
 from collections import defaultdict
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TextIO
 
 from gridlock_sdk.model import Value
 from gridlock_sdk.spec import ProcessSpec
@@ -16,7 +16,9 @@ if TYPE_CHECKING:
 log = logging.getLogger("gridlock")
 
 
-def run_process(spec: ProcessSpec, broker_port: int) -> None:
+def run_process(
+    spec: ProcessSpec, broker: tuple[str, int], port: int, results: TextIO
+) -> None:
     """Build every instance, take part in every step, stream the results."""
     model_class = spec.model_class()
     # Only now: libhelics brings parts of its own C++ runtime, and extensions loaded
@@ -27,13 +29,9 @@ def run_process(spec: ProcessSpec, broker_port: int) -> None:
     log.info("%s: %d instance(s) of %s", spec.process, len(instances), spec.model)
 
     listeners: dict[str, list[tuple[Instance, str]]] = defaultdict(list)
-    spec.results.parent.mkdir(parents=True, exist_ok=True)
-    with (
-        spec.results.open("w", newline="", encoding="utf-8") as handle,
-        Bus(spec.process, spec.peers, broker_port) as bus,
-    ):
-        results = csv.writer(handle)
-        results.writerow(["step", "instance", "quantity", "value"])
+    with Bus(spec.process, spec.peers, broker, port) as bus:
+        table = csv.writer(results, lineterminator="\n")
+        table.writerow(["step", "instance", "quantity", "value"])
         for instance in instances:
             for output in instance.spec.outputs.values():
                 bus.register_output(output.key, output.is_json)
@@ -49,8 +47,8 @@ def run_process(spec: ProcessSpec, broker_port: int) -> None:
             rounds = _run_step(spec, bus, instances, listeners, step)
             for instance in instances:
                 for quantity, value in instance.end().items():
-                    results.writerow([step, instance.spec.name, quantity, repr(value)])
-            handle.flush()
+                    table.writerow([step, instance.spec.name, quantity, repr(value)])
+            results.flush()
             log.info("step %d/%d: %d rounds", step + 1, spec.clock.steps, rounds)
         for instance in instances:
             instance.model.close()

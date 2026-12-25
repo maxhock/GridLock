@@ -1,18 +1,18 @@
 """Starts the processes of a run, watches them and stops them together."""
 
+import contextlib
 import re
 import subprocess
-import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
 from gridlock.broker import broker
-from gridlock.environments import PythonFinder, child_environment
 from gridlock.errors import RunError
-from gridlock.wiring import Process
+from gridlock.machines.fleet import Fleet
+from gridlock.wiring import Process, spec_file
 
 Progress = Callable[[int, int], None]
 """Called with the number of finished steps and of all steps."""
@@ -26,10 +26,16 @@ _STEP = re.compile(r"\bstep (\d+)/(\d+):")
 _TRACEBACK = "Traceback (most recent call last)"
 _FOLLOW_UP = re.compile(r"Helics\w*(Exception|Error)|another process has left the run")
 
+_CONNECTION_LOST = (
+    "the processes lost each other, but none failed by itself: a machine or the "
+    "network between them may be down. First to notice: "
+)
+
 
 @dataclass
 class _Child:
     name: str
+    machine: str
     popen: "subprocess.Popen[bytes]"
     log: Path
 
@@ -51,7 +57,8 @@ class _Child:
         tail = "\n".join(self._text().splitlines()[-_LOG_TAIL:])
         code = self.popen.returncode
         reason = f"was killed by signal {-code}" if code < 0 else f"exited with {code}"
-        return f"process {self.name} {reason}; end of {self.log}:\n{tail}"
+        where = "" if self.machine == "local" else f" on {self.machine}"
+        return f"process {self.name}{where} {reason}; end of {self.log}:\n{tail}"
 
     def _text(self) -> str:
         return self.log.read_text(encoding="utf-8", errors="replace")
@@ -59,44 +66,34 @@ class _Child:
 
 def run_processes(
     processes: Sequence[Process],
-    specs: Mapping[str, Path],
-    python_for: PythonFinder,
-    logs: Path,
+    fleet: Fleet,
+    run_dir: Path,
     timeout_s: float | None = None,
     progress: Progress = lambda done, total: None,
 ) -> None:
     """Run all processes to their end, or raise naming the one that failed first."""
-    logs.mkdir(parents=True, exist_ok=True)
-    pythons = {p.name: python_for(p.manifest) for p in processes}
+    for name in ("logs", "results"):
+        (run_dir / name).mkdir()
     children: list[_Child] = []
-    with broker(len(processes)) as port:
+    with broker(len(processes), fleet.ports[0], fleet.several):
         try:
-            for process in processes:
-                command = [pythons[process.name], "-m", "gridlock_sdk"]
-                arguments = [specs[process.name], "--broker-port", str(port)]
-                log = logs / f"{process.name}.log"
-                children.append(
-                    _start(process, [*map(str, command), *map(str, arguments)], log)
-                )
+            for index, process in enumerate(processes):
+                children.append(_start(process, fleet, fleet.port(index), run_dir))
             _supervise(children, timeout_s, progress)
         finally:
             _stop(children)
 
 
-def _start(process: Process, command: list[str], log: Path) -> _Child:
-    with log.open("wb") as output:
-        popen = subprocess.Popen(
-            command,
-            cwd=process.manifest.folder,
-            env=child_environment(),
-            stdin=subprocess.DEVNULL,
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            # Ctrl-C in the terminal should reach only us; we stop the children.
-            start_new_session=sys.platform != "win32",
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
-        )
-    return _Child(process.name, popen, log)
+def _start(process: Process, fleet: Fleet, port: int, run_dir: Path) -> _Child:
+    machine = fleet.places[process.name]
+    log = run_dir / "logs" / f"{process.name}.log"
+    broker = f"{machine.core_address}:{fleet.ports[0]}"
+    arguments = ["-m", "gridlock_sdk", machine.path(spec_file(process.name))]
+    arguments += ["--broker", broker, "--port", str(port), "--exit-with-stdin"]
+    results = run_dir / "results" / f"{process.name}.csv"
+    with results.open("wb") as stdout, log.open("wb") as stderr:
+        popen = machine.start(process.manifest, arguments, stdout, stderr)
+    return _Child(process.name, machine.name, popen, log)
 
 
 def _supervise(
@@ -123,7 +120,9 @@ def _supervise(
         if finished > done:
             progress(finished, of)
     if any(child.failed for child in children):
-        raise RunError(_find_cause(children).describe())
+        cause = _find_cause(children)
+        lost = "" if cause.is_cause() else _CONNECTION_LOST
+        raise RunError(lost + cause.describe())
 
 
 def _last_step(log: TextIO) -> tuple[int, int]:
@@ -156,3 +155,7 @@ def _stop(children: list[_Child]) -> None:
         except subprocess.TimeoutExpired:
             popen.kill()
             popen.wait()
+    for child in children:
+        if child.popen.stdin:
+            with contextlib.suppress(OSError):
+                child.popen.stdin.close()

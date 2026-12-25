@@ -6,8 +6,11 @@ from datetime import datetime
 
 import pandas as pd
 import psycopg
+import pyarrow.parquet as pq
 import pytest
+from toys import SIMULATORS, battery, grid, home
 
+import gridlock.cli
 from gridlock.errors import RunError
 from gridlock.export import LiveExport, check_database, export_run
 
@@ -161,3 +164,60 @@ def test_an_absent_database_does_not_disturb_the_run(tmp_path):
     write_record(folder, "failed")
     with pytest.raises(RunError, match="misses the end"):
         live.finish()
+
+
+@pytest.fixture
+def command(url, workshop, monkeypatch):
+    monkeypatch.setattr(gridlock.cli, "SIMULATORS", SIMULATORS)
+    monkeypatch.setattr(gridlock.cli, "Environments", lambda: workshop.python_for)
+    monkeypatch.setenv("GRIDLOCK_DATABASE_URL", url)
+    runs = workshop.folder / "runs"
+
+    def call(name, *arguments):
+        extra = ["--runs-dir", str(runs)] if name == "run" else []
+        code = gridlock.cli.main([name, *map(str, arguments), *extra])
+        return code, sorted(runs.iterdir()) if runs.exists() else []
+
+    return call
+
+
+def stored(url, run):
+    columns = "time, instance, quantity, value"
+    query = f"SELECT {columns} FROM gridlock.result WHERE run = '{run}'"
+    return sorted(fetch(url, query))
+
+
+def test_a_run_ends_up_in_the_database(url, command, workshop):
+    code, (run,) = command("run", workshop.write(grid(home(battery(), placement=1))))
+    assert code == 0
+    table = pq.ParquetFile(run / "results.parquet").read().to_pylist()
+    assert stored(url, run.name) == sorted(tuple(row.values()) for row in table)
+    assert status_of(url, run.name) == [("completed",)]
+    before = stored(url, run.name)
+    assert command("export", run)[0] == 0
+    assert stored(url, run.name) == before
+
+
+def test_a_failed_run_keeps_its_rows_and_its_own_error(url, command, workshop, capsys):
+    bomb = {"id": "b", "type": "toy-bomb", "config": {"how": "raise"}, "placement": 3}
+    code, (run,) = command("run", workshop.write(grid(home(placement=1), bomb)))
+    assert code == 1
+    assert "the fuse blew" in capsys.readouterr().err
+    assert status_of(url, run.name) == [("failed",)]
+    assert {row[0].hour for row in stored(url, run.name)} == {0}
+
+
+def test_an_unreachable_database_stops_a_run_before_it_starts(
+    command, workshop, monkeypatch, capsys
+):
+    monkeypatch.setenv("GRIDLOCK_DATABASE_URL", "postgresql://nobody@127.0.0.1:1/none")
+    assert command("run", workshop.write(grid(home(placement=1)))) == (1, [])
+    assert "Cannot reach the results database" in capsys.readouterr().err
+
+
+def test_export_without_a_database_says_what_to_set(
+    command, workshop, monkeypatch, capsys
+):
+    monkeypatch.setenv("GRIDLOCK_DATABASE_URL", "")
+    assert command("export", workshop.folder)[0] == 1
+    assert "set GRIDLOCK_DATABASE_URL" in capsys.readouterr().err

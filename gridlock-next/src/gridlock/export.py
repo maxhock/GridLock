@@ -18,10 +18,13 @@ import psycopg
 import pyarrow.parquet as pq
 
 from gridlock.clock import Clock
+from gridlock.env_file import read_env
 from gridlock.errors import RunError
 from gridlock.results import RESULTS, RUN_FILE
 
 log = logging.getLogger(__name__)
+
+DATABASE_URL = "GRIDLOCK_DATABASE_URL"
 
 # `time` has no zone because the simulated clock has none.
 _TABLES = """
@@ -61,6 +64,14 @@ _LIVE_INTERVAL_S = 2.0
 _LIVE_CHUNK_BYTES = 8_000_000
 
 Row = tuple[Any, str, str, float]
+
+
+def database_url() -> str | None:
+    """Return where results go, None if there is no results database."""
+    try:
+        return read_env("GRIDLOCK_").get(DATABASE_URL) or None
+    except ValueError as error:
+        raise RunError(str(error)) from error
 
 
 def check_database(url: str) -> None:

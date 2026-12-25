@@ -19,3 +19,9 @@ def sdk_python():
 @pytest.fixture
 def workshop(tmp_path, sdk_python):
     return Workshop(tmp_path, sdk_python)
+
+
+@pytest.fixture(autouse=True)
+def _no_results_database(monkeypatch):
+    """Keep the runs of the tests out of the database in a developer's `.env`."""
+    monkeypatch.setenv("GRIDLOCK_DATABASE_URL", "")

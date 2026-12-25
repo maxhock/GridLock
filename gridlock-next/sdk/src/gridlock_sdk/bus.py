@@ -7,6 +7,7 @@ from types import TracebackType
 import helics as h
 
 from gridlock_sdk.model import Clock, Value
+from gridlock_sdk.network import own_address
 
 ROUND_S = 1e-6
 
@@ -15,14 +16,21 @@ class Bus:
     """A process's connection to the co-simulation."""
 
     def __init__(
-        self, process: str, peers: Iterable[str], port: int, host: str = "127.0.0.1"
+        self, process: str, peers: Iterable[str], broker: tuple[str, int], port: int
     ) -> None:
-        """Join the broker; publications and subscriptions follow before `start`."""
+        """Join the broker; publications and subscriptions follow before `start`.
+
+        The broker connects back to `port`, so it must be reachable from there.
+        """
+        host, broker_port = broker
         info = h.helicsCreateFederateInfo()
         h.helicsFederateInfoSetCoreTypeFromString(info, "zmq")
         h.helicsFederateInfoSetCoreInitString(
             info,
-            f"--federates=1 --broker_address=tcp://{host} --brokerport={port}",
+            f"--federates=1 --broker_address=tcp://{host} --brokerport={broker_port} "
+            # Left to itself, HELICS offers the broker an address that only works on
+            # one machine, and both sides then wait forever.
+            f"--local_interface=tcp://{own_address(host)} --localport={port}",
         )
         # Rounds are the only times at which values are exchanged, so a grant must
         # never come early because somebody else published.
