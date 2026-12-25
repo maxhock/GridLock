@@ -166,12 +166,12 @@ The core refuses a nested net without exactly one slack, or whose slack `vn_kv` 
   "clock": {"start": "2023-01-15T00:00:00", "step_s": 900.0, "steps": 96},
   "max_rounds": 60,
   "peers": ["grid-0", "house-0"],
-  "results": "/abs/run/results/battery-0.csv",
   "instances": [{
     "name": "lv/house_4/battery",
     "config": {"capacity": 5000.0},
+    "files": {},
     "forecast_steps": 96,
-    "series": {"profile": "/abs/run/series/ab12.csv"},
+    "series": {"profile": "series/ab12.csv"},
     "inputs":  {"setpoint_w": {"type": "double", "wait": true, "sources": ["lv/house_4/hems/battery/setpoint_w"]}},
     "outputs": {"p_w": {"type": "double", "key": "lv/house_4/battery/p_w", "tolerance": 0.1},
                 "state": {"type": "json", "key": "lv/house_4/battery/state"}}
@@ -179,7 +179,11 @@ The core refuses a nested net without exactly one slack, or whose slack `vn_kv` 
 }
 ```
 
-Started as `<env python> -m gridlock_sdk <spec.json> --broker-port N` with the simulator folder's environment.
+Paths are relative to the run directory, so that it can be copied to another machine. `files` holds the config values that are paths
+(the kind `file`, and a grid's `net`); the model finds them in `config` as absolute paths. Files from elsewhere are copied to `runs/<run>/files/`.
+
+Started as `<env python> -m gridlock_sdk <spec.json> --broker HOST:PORT --port N --exit-with-stdin` with the simulator folder's environment.
+Results go to stdout and the log to stderr; whatever a library prints to stdout ends up in the log. The process ends when its stdin closes.
 The SDK imports the simulator before HELICS: libhelics carries parts of its own C++ runtime, and JAX and HiGHS crash when loaded after it.
 Instances in one process must not feed each other: the core groups by (type, number of grids above the instance) and names the processes
 `<type>-<n>`, from the top grid level down. The experiment's `processes: {hems: 3}` splits every such group into up to that many; results stay identical.
@@ -200,26 +204,25 @@ class Model(ABC):
 
 An input that has never been published is absent from `inputs`. Non-finite outputs and unknown or missing output ports fail the run.
 
-## Several machines (required; built after the single-machine run works)
+## Machines
 
-A run must be able to spread its processes over several machines. HELICS was kept for this reason. Until it is built, nothing may be added that prevents it:
+`src/gridlock/machines/` hides where a process runs. A `Machine` installs simulators and inputs, and starts a process as a *local child*: with
+`ssh` and `srun` in between, its streams, exit code and end behave like those of a process here. So supervision, logs and results know nothing about machines.
 
-- a process needs only its spec, the files the spec names, its simulator folder and the broker's address;
-- processes exchange values through HELICS only, never through shared files or memory;
-- a run directory must be movable: paths in a spec have to be resolvable on another machine;
-- results do not depend on which process, or which machine, an instance runs on.
+- `local`: this computer; the broker listens on 127.0.0.1 only.
+- `ssh`: copies the simulator folder with the SDK, named by the hash of its content, and the run's inputs. No shared disk.
+- `slurm`: the core is inside the job; the disk is shared.
 
-Two launchers are required, behind one interface next to the local one (start a process on a machine, poll it, stop it, fetch its log and results):
-
-- **ssh**: the core runs on one machine and starts processes on the machines the experiment lists. No shared file system is assumed.
-- **slurm**: the core runs inside an allocation, takes the machines from it and starts processes as job steps (`srun`). A shared file system is assumed; compute nodes may have no internet access, so environments, InfDB data and nets are prepared before the job.
+Processes are dealt out in turn. The broker takes the first two ports of a free block, each process the next one.
+Processes exchange values through HELICS only; nothing may be added that shares files or memory between them.
 
 ## Results
 
-Each process streams `results/<process>.csv` with the columns `step,instance,quantity,value`: every numeric output's converged value and whatever `end_step` returned.
-After the run the core merges them into `results.parquet` (`time`, `instance`, `quantity`, `value`).
+Each process writes a CSV to its stdout, which the core stores as `results/<process>.csv`, with the columns `step,instance,quantity,value`: every numeric output's converged value and whatever `end_step` returned.
+The rows of a step arrive when the step ends. With a results database, `export.LiveExport` follows these files (docs/results.md).
+After the run the core checks that every file reaches the last step and merges them into `results.parquet` (`time`, `instance`, `quantity`, `value`).
 
-Run directory: `experiment.yaml` (verbatim copy), `run.json` (status, git commit, times, simulator versions), `spec/`, `nets/`, `series/`, `logs/<process>.log`, `results/`, `results.parquet`.
+Run directory: `experiment.yaml` (verbatim copy), `run.json` (status, git commit, times, simulator versions), `spec/`, `nets/`, `series/`, `files/`, `logs/<process>.log`, `results/`, `results.parquet`.
 
 ## Rules the core adds
 

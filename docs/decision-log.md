@@ -557,3 +557,16 @@ Today it is not: it never runs in CI, and the two still differ on `--timeout` (#
 **Rejected.** An untested `run.ps1` that is allowed to drift from `run.sh`.
 
 **Sources.** 430a297, 2b06510, issue #56, maintainer.
+
+### D42: A second implementation in gridlock-next, next to the current one
+
+**Decision.** `gridlock-next/` is a new implementation of the same idea, written from scratch: one YAML file, one isolated environment per simulator, HELICS, InfDB.
+It uses `uv` environments instead of Docker and no CoSim Toolbox, and it runs over SSH and SLURM.
+It shares no code with the rest of the repository, which stays as it is; its own decisions are logged in `gridlock-next/docs/decisions.md`, not here.
+
+**Why.** The maintainer asked for a functionally similar rebuild.
+In a folder of its own both can be run and compared, and the rules of this log and of AGENTS.md keep describing the code they were written for.
+
+**Rejected.** Replacing the current code in place, before the new one has been used for real work.
+
+**Sources.** maintainer.
