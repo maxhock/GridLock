@@ -1,0 +1,25 @@
+# A synthetic low-voltage grid from an InfDB database: one grid of postcode 91359.
+# The connection is read from the environment, see .env.example. Downloads are
+# cached, so only the first run needs the database.
+name: infdb
+
+start: "2023-01-16T00:00"
+duration: 24h
+step: 15min
+
+federation:
+  id: grid
+  type: grid
+  config:
+    # plz alone selects every grid of the postcode, each simulated as a root of its own.
+    infdb: {plz: 91359, kcid: 1, bcid: 4}
+  children:
+    - id: building
+      type: load
+      placement: fill
+      config:
+        standard_profile: h0_dyn
+        # Of the buildings connected at each load: InfDB knows how many households they
+        # have and what businesses use per floor area. For a household itself pylovo
+        # ships no value; where the database has one, write just `infdb`.
+        annual_energy: {infdb: {household: 3500 kWh}}

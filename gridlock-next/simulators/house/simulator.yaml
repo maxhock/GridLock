@@ -1,0 +1,62 @@
+type: house
+summary: Home with a heated building, a heat pump, optional cooling and household electricity
+engine: EnergySim 0.0.1 (3b9406c)
+role: device
+model: gridlock_house:House
+accepts_children: true
+observable: true
+controllable: false
+reads_voltage: false
+config:
+  weather:
+    kind: series
+    required: true
+    help: outdoor conditions; the pv simulator reads the same file
+    columns:
+      temp_air_c: {unit: degC, required: true}
+      ghi_w_m2: {unit: W/m^2, required: true}
+      wind_speed_m_s: {unit: m/s, default: 1.0}
+  household:
+    kind: series
+    required: true
+    help: electricity use of the household without heating, cooling, PV and storage
+    columns:
+      power_w: {unit: W, required: true}
+      internal_gains_w: {unit: W, default: 0.0}
+  appliance_heat_fraction:
+    {kind: number, default: 0.8, min: 0, max: 1, help: share of household power_w that heats the room; internal_gains_w comes on top}
+  power_factor:
+    {kind: number, default: 1.0, min: 0.5, max: 1, help: inductive power factor of the whole house}
+
+  heat_pump_power:
+    {kind: quantity, unit: W, required: true, min: 0, help: largest electrical power of the heat pump}
+  cop:
+    {kind: number, min: 1, help: constant heating COP; unset uses EnergySim's curve over outdoor temperature}
+  setpoint_c: {kind: number, default: 21, help: room temperature in degC at half heat pump power}
+  comfort_band_k:
+    {kind: number, default: 1, min: 0.1, help: machines modulate from off to full within set point +/- this}
+  initial_temperature_c: {kind: number, default: 21, help: room temperature in degC at the start}
+  cooling_power:
+    {kind: quantity, unit: W, default: 0 W, min: 0, help: largest electrical power of the air conditioner; 0 for none}
+  cooling_cop:
+    {kind: number, min: 1, help: constant cooling COP; unset uses EnergySim's curve over outdoor temperature}
+  cooling_setpoint_c: {kind: number, default: 26, help: room temperature in degC at half cooling power}
+
+  air_capacity:
+    {kind: quantity, unit: J/K, default: 10 MJ/K, min: 100000, help: heat capacity of the room air and furniture}
+  wall_capacity:
+    {kind: quantity, unit: J/K, default: 60 MJ/K, min: 100000, help: heat capacity of walls and floors}
+  resistance_air_wall:
+    {kind: quantity, unit: K/W, default: 0.002 K/W, min: 0.00001, help: thermal resistance from air to wall}
+  resistance_wall_ambient:
+    {kind: quantity, unit: K/W, default: 0.01 K/W, min: 0.00001, help: thermal resistance from wall to outdoors}
+  resistance_window:
+    {kind: quantity, unit: K/W, default: 0.025 K/W, min: 0.00001, help: thermal resistance from air straight to outdoors}
+  solar_aperture:
+    {kind: quantity, unit: m^2, default: 4 m^2, min: 0, help: "effective window area; times global horizontal irradiance = solar gain"}
+  solar_wall_fraction:
+    {kind: number, default: 0.7, min: 0, max: 1, help: share of the solar gain that heats walls and floors instead of the air}
+  volume: {kind: quantity, unit: m^3, default: 400 m^3, min: 0, help: heated air volume}
+  infiltration_base: {kind: number, default: 0.1, min: 0, help: air changes per hour without wind or temperature difference}
+  infiltration_stack: {kind: number, default: 0.011, min: 0, help: additional air changes per hour and K to outdoors}
+  infiltration_wind: {kind: number, default: 0.034, min: 0, help: additional air changes per hour and m/s of wind}

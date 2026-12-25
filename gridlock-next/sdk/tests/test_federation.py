@@ -16,7 +16,7 @@ def run(tmp_path, port, consumer="toy:Consumer", max_rounds=60):
     clock = {"start": "2023-01-01T00:00:00", "step_s": 900, "steps": 5}
     names = ["a", "b", "grid"]
     procs = []
-    broker = h.helicsCreateBroker("zmq", f"b{port}", f"-f 3 --port={port}")
+    broker = h.helicsCreateBroker("zmq", f"b{port}", f"-f 3 --port={port} --globaltime")
     tmp_path.mkdir(exist_ok=True)
     for name in names:
         if name == "grid":
@@ -83,6 +83,12 @@ def test_loop_converges_and_is_reproducible(tmp_path):
     assert len(rows) == 5
     for row in rows:
         assert float(row.split(",")[-1]) == pytest.approx(vm, abs=1e-8)
+
+
+def test_helics_is_loaded_after_the_simulator():
+    # Extensions such as JAX's crash when libhelics is in the process before them.
+    code = "import sys, gridlock_sdk.host; assert 'helics' not in sys.modules"
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_a_failing_model_fails_everyone(tmp_path):

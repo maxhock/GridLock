@@ -1,0 +1,44 @@
+type: load
+summary: >-
+  Load that replays a power series or follows a BDEW standard load profile; with
+  children (pv, battery, hems) it is a lightweight prosumer home.
+engine: demandlib 0.2.2
+role: device
+model: gridlock_profile_load:ProfileLoad
+accepts_children: true
+observable: true
+controllable: false
+reads_voltage: false
+config:
+  profile:
+    kind: series
+    help: measured or synthetic power of this load
+    columns:
+      power_w: {unit: W, required: true}
+      reactive_power_var: {unit: var, default: 0}
+  standard_profile:
+    kind: choice
+    choices:
+      [h0, h0_dyn, h25, p25, s25, g0, g1, g2, g3, g4, g5, g6, g25, l0, l1, l2, l25]
+    help: BDEW standard load profile, by its demandlib name (h25 = household, 2025)
+  annual_energy:
+    kind: quantity
+    unit: Wh
+    min: 0
+    infdb: annual_electricity
+    help: energy the standard profile draws in one calendar year
+  power_factor:
+    kind: number
+    min: 0.01
+    max: 1
+    help: inductive power factor of a standard profile; 1 if not set
+  scale:
+    kind: number
+    min: 0
+    default: 1
+    help: factor on active and reactive power
+one_of: [[profile, standard_profile]]
+requires:
+  standard_profile: [annual_energy]
+  annual_energy: [standard_profile]
+  power_factor: [standard_profile]

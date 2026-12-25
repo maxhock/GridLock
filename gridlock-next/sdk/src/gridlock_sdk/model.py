@@ -76,8 +76,8 @@ class Model(ABC):
         """
 
     def end_step(self) -> Mapping[str, float]:
-        """Commit the interval, using the last `solve`; return extra results to record."""
+        """Commit the interval, using the last `solve`; return extra results."""
         return {}
 
-    def close(self) -> None:
+    def close(self) -> None:  # noqa: B027 - optional, not forgotten
         """Release resources after the last step."""

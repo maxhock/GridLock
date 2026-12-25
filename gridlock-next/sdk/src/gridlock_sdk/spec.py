@@ -119,7 +119,8 @@ def _read_table(path: Path) -> dict[str, list[float]]:
         columns = list(zip(*rows, strict=True))
     if not columns:
         raise ValueError(f"Series {path} has no rows")
-    return {name: [float(v) for v in col] for name, col in zip(header, columns, strict=True)}
+    named = zip(header, columns, strict=True)
+    return {name: [float(value) for value in column] for name, column in named}
 
 
 def _check_length(

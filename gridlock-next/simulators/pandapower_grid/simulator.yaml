@@ -1,0 +1,12 @@
+type: grid
+summary: Symmetric AC power flow of one grid level, coupled load by load
+engine: pandapower 3.5.6
+role: grid
+model: gridlock_pandapower_grid:PandapowerGrid
+accepts_children: false
+observable: false
+controllable: false
+reads_voltage: false
+prepare: gridlock_pandapower_grid.prepare
+config:
+  record_lines: {kind: boolean, default: false, help: also record the loading of every line}

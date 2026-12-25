@@ -1,0 +1,8 @@
+type: toy-grid
+summary: Linear feeder without losses
+engine: none
+role: grid
+model: toy_grid:Grid
+prepare: toy_prepare
+config:
+  drop_per_mw: {kind: number, default: 1.0, help: voltage drop in pu per MW}

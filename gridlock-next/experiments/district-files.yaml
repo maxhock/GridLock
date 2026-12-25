@@ -1,0 +1,31 @@
+# One node, many different grids: `placement: files` puts the net load_<i>.json on
+# load i, for every file in the folder named like the parent's file:
+#   data/grids/district_20kv.json
+#   data/grids/district_20kv/load_0.json, load_1.json, load_2.json
+# Real grid data with one file per station fits in without listing the stations here.
+# If the folder has another name, set `config: {folder: ...}`.
+name: district-files
+
+start: "2023-01-16T00:00"
+duration: 24h
+step: 15min
+
+federation:
+  id: district
+  type: grid
+  config: {file: grids/district_20kv.json}
+  children:
+    - id: lv
+      type: grid
+      placement: files
+      children:
+        - id: home
+          type: load
+          placement: fill                # 6, 10 and 8 homes: each net has its own
+          config: {standard_profile: h0_dyn, annual_energy: 3500 kWh}
+
+    # Load 3 has no file, so it needs something else.
+    - id: school
+      type: load
+      placement: 3
+      config: {standard_profile: g1, annual_energy: 150 MWh, power_factor: 0.95}

@@ -1,0 +1,7 @@
+type: toy-bomb
+summary: Device that misbehaves
+engine: none
+role: device
+model: toy_bomb:Bomb
+config:
+  how: {kind: choice, choices: [raise, die, never-join, hang], required: true}

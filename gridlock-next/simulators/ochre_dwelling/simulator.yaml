@@ -1,0 +1,31 @@
+type: dwelling
+summary: Detailed residential building with envelope, HVAC, water heating and appliances
+engine: OCHRE 0.9.2 (ochre-nrel)
+role: device
+model: gridlock_ochre_dwelling:Dwelling
+accepts_children: true
+observable: true
+controllable: false
+reads_voltage: false
+prepare: null
+config:
+  hpxml:
+    kind: file
+    help: building description (HPXML); default is an all-electric Denver house shipped with OCHRE
+  schedule:
+    kind: file
+    help: annual occupancy and appliance schedule (ResStock CSV); default is the one of the shipped house
+  weather:
+    kind: file
+    help: annual weather (EPW); default is Denver TMY3 as shipped with OCHRE
+  initialization:
+    kind: duration
+    default: 24h
+    help: warm-up simulated before the run so that it starts from realistic temperatures
+  seed:
+    kind: integer
+    min: 0
+    help: seed of the random initial state; default is derived from the instance name
+# The shipped schedule and weather belong to the shipped house, not to somebody else's.
+requires:
+  hpxml: [schedule, weather]

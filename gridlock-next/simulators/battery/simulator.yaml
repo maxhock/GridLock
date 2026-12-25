@@ -1,0 +1,23 @@
+type: battery
+summary: Home battery (LFP cells behind an AC/DC converter) that follows a power set point
+engine: SimSES 2.1.1
+role: device
+model: gridlock_battery:Battery
+accepts_children: false
+observable: true
+controllable: true
+reads_voltage: false
+prepare: null
+config:
+  capacity:
+    {kind: quantity, unit: Wh, required: true, min: 1, help: energy stored between 0 and 100 % state of charge}
+  power:
+    {kind: quantity, unit: W, required: true, min: 1, help: rated AC power of the converter in both directions}
+  efficiency:
+    {kind: quantity, unit: dimensionless, default: 0.96, min: 0.5, max: 1, help: one-way efficiency of the converter; the losses of the cells come on top}
+  initial_soc:
+    {kind: quantity, unit: dimensionless, default: 0.5, min: 0, max: 1, help: state of charge at the start of the run}
+  min_soc:
+    {kind: quantity, unit: dimensionless, default: 0.1, min: 0, max: 1, help: the battery stops discharging here}
+  max_soc:
+    {kind: quantity, unit: dimensionless, default: 1.0, min: 0, max: 1, help: the battery stops charging here}

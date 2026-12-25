@@ -1,0 +1,25 @@
+type: toy-home
+summary: Voltage-dependent home that replays a profile
+engine: none
+role: device
+model: toy_home:Home
+accepts_children: true
+observable: true
+reads_voltage: true
+config:
+  profile:
+    kind: series
+    columns:
+      power_w: {unit: W, required: true}
+      gain: {unit: dimensionless, default: 1}
+  power: {kind: quantity, unit: W, min: 0, max: 100000}
+  annual_energy: {kind: quantity, unit: kWh, min: 0, max: 100000, infdb: annual_electricity}
+  mode: {kind: choice, choices: [eco, comfort], default: eco}
+  occupants: {kind: integer, min: 1, default: 2}
+  heated: {kind: boolean, default: true}
+  label: {kind: string}
+  warm_up: {kind: duration, default: 1h}
+  extra: {kind: mapping}
+  manual: {kind: file}
+one_of: [[profile, power, annual_energy]]
+requires: {label: [occupants]}

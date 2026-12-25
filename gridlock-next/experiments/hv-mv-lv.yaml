@@ -1,0 +1,78 @@
+# From 110 kV down to the battery of a single home, three grids deep.
+# A grid is placed on a load of the grid above it, exactly like a home. It draws its
+# power there and receives the voltage, and both sides agree within every step.
+name: hv-mv-lv
+
+start: "2023-05-15T00:00"
+duration: 24h
+step: 15min
+
+# The defaults (0.1 W) are finer than needed when the top grid carries 100 MW.
+convergence: {power_tolerance: 1 W}
+
+federation:
+  id: hv
+  type: grid
+  config: {file: grids/hv_110kv.json}
+  children:
+    - id: mv
+      type: grid
+      placement: 2
+      config: {file: grids/mv_20kv.json}
+      children:
+        # Two clones of one village, village_6 and village_7: each has its own homes and its own power flow.
+        - id: village
+          type: grid
+          placement: [6, 7]
+          config: {file: grids/lv_rural_20kv.json}
+          children:
+            - id: home
+              type: house
+              placement: [0, 11]
+              config:
+                weather: weather/munich_synthetic_2023.csv
+                household: households/family_2023.csv
+                heat_pump_power: 4 kW
+              children:
+                - id: pv
+                  type: pv
+                  config:
+                    peak_power: 10 kW
+                    latitude: 48.14 degree
+                    longitude: 11.58 degree
+                    weather: weather/munich_synthetic_2023.csv
+                - id: battery
+                  type: battery
+                  config: {capacity: 10 kWh, power: 5 kW}
+                - id: hems
+                  type: hems
+                  config:
+                    controls: [battery]
+                    tariff: prices/synthetic_dynamic_2023.csv
+                    export_price_eur_per_kwh: 0.08
+            - id: neighbour
+              type: load
+              placement: fill
+              config: {standard_profile: h0_dyn, annual_energy: 3500 kWh}
+
+        - id: suburb
+          type: grid
+          placement: 1
+          config: {file: grids/lv_suburban_20kv.json}
+          children:
+            - id: home
+              type: load
+              placement: fill
+              config: {standard_profile: h0_dyn, annual_energy: 3500 kWh}
+
+        # Stations whose low-voltage side is not simulated.
+        - id: station
+          type: load
+          placement: fill
+          config: {standard_profile: h0_dyn, annual_energy: 1 GWh, power_factor: 0.97}
+
+    # Substations whose medium-voltage side is not simulated.
+    - id: substation
+      type: load
+      placement: fill
+      config: {standard_profile: g0, annual_energy: 150 GWh, power_factor: 0.97}

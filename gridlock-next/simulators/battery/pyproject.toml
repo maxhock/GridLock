@@ -1,0 +1,23 @@
+[project]
+name = "gridlock-battery"
+version = "0.1.0"
+description = "Home battery with AC/DC converter for GridLock, simulated by SimSES"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = ["gridlock-sdk", "simses==2.1.1"]
+
+[dependency-groups]
+dev = ["pytest==8.4.2", "pyyaml==6.0.3"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gridlock_battery"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv.sources]
+gridlock-sdk = { path = "../../sdk", editable = true }

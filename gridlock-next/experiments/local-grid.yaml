@@ -1,0 +1,58 @@
+# Start here: one low-voltage grid that ships with pandapower, 13 homes,
+# two of them with a PV system, a battery and energy management.
+name: local-grid
+
+start: "2023-05-15T00:00"
+duration: 24h
+step: 15min
+
+federation:
+  id: village
+  type: grid
+  config:
+    network: create_kerber_landnetz_freileitung_1   # any name in pandapower.networks
+  children:
+    # The battery of this home takes whatever PV power is left over.
+    - id: simple
+      type: load
+      placement: 3                     # index in the load table of the grid
+      config:
+        profile: households/family_2023.csv
+      children:
+        - id: pv
+          type: pv
+          config: &pv
+            peak_power: 8 kW
+            latitude: 48.14 degree
+            longitude: 11.58 degree
+            weather: weather/munich_synthetic_2023.csv
+        - id: battery
+          type: battery
+          config: &battery {capacity: 8 kWh, power: 4 kW}
+        - id: hems
+          type: hems
+          config: {controls: [battery], strategy: self_consumption}
+
+    # This one plans a day ahead with a tariff that changes every hour.
+    - id: planning
+      type: load
+      placement: 9
+      config:
+        profile: households/family_2023.csv
+        scale: 1.3
+      children:
+        - {id: pv, type: pv, config: *pv}
+        - {id: battery, type: battery, config: *battery}
+        - id: hems
+          type: hems
+          config:
+            controls: [battery]
+            horizon: 24h
+            tariff: prices/synthetic_dynamic_2023.csv
+            export_price_eur_per_kwh: 0.08
+
+    # Every load nobody has claimed yet follows the BDEW household profile.
+    - id: neighbour
+      type: load
+      placement: fill
+      config: {standard_profile: h0_dyn, annual_energy: 3500 kWh}

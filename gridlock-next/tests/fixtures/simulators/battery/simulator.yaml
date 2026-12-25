@@ -1,0 +1,9 @@
+type: toy-battery
+summary: Lossless battery
+engine: none
+role: device
+model: toy_battery:Battery
+observable: true
+controllable: true
+config:
+  capacity: {kind: quantity, unit: Wh, required: true, min: 0}

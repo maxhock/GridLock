@@ -1,0 +1,11 @@
+type: toy-ems
+summary: Lets the first storage carry the home
+engine: none
+role: controller
+model: toy_ems:Ems
+config:
+  controls: {kind: siblings, required: true}
+  horizon: {kind: horizon, default: 2h}
+  price:
+    kind: series
+    columns: {price: {unit: dimensionless, required: true}}

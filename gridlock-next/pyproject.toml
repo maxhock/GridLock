@@ -29,7 +29,8 @@ packages = ["src/gridlock"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["e2e: runs real simulators (needs their environments)"]
+addopts = "-m 'not e2e'"
+markers = ["e2e: runs the real simulators, about two minutes; select with -m e2e"]
 
 [tool.ruff]
 line-length = 88
@@ -41,3 +42,7 @@ ignore = ["D203", "D213", "D105", "RUF002", "RUF003"]
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["D", "ANN"]
+
+[[tool.mypy.overrides]]
+module = ["helics.*", "pyarrow.*"]
+ignore_missing_imports = true

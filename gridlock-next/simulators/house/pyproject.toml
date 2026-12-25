@@ -1,0 +1,38 @@
+[project]
+name = "gridlock-house"
+version = "0.1.0"
+description = "GridLock house simulator: thermal building model and heat pump with EnergySim"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "energysim",
+    "equinox==0.13.8",
+    "gridlock-sdk",
+    "jax==0.12.2",
+    "numpy==2.5.5",
+]
+
+[dependency-groups]
+dev = ["pytest==8.4.2", "pyyaml==6.0.5", "scipy==1.18.1"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gridlock_house"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv]
+# Needed only by EnergySim's RL, MPC and dataset modules, which a house never imports.
+override-dependencies = [
+    "flax; sys_platform == 'never'",
+    "gymnasium; sys_platform == 'never'",
+    "jaxopt; sys_platform == 'never'",
+    "pandas; sys_platform == 'never'",
+]
+
+[tool.uv.sources]
+energysim = { git = "https://github.com/Hosseini97/EnergySim", rev = "3b9406c0f7ba059a3303d926200ed949e6442a18" }
+gridlock-sdk = { path = "../../sdk", editable = true }

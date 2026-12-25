@@ -47,10 +47,17 @@ Round `r` of a step is HELICS time `t + r µs`, requested uninterruptibly.
 The scheme is bulk-synchronous, so results do not depend on scheduling and are bit-identical between runs.
 There is no lag between grid levels: LV power and MV voltage agree within tolerance in every step.
 
+The broker runs with `--globaltime`: it alone grants a round, once every process has asked for it. Values and grants take the same
+way through the broker, so every value of a round has arrived when the next one begins. With HELICS' default coordination the waiting
+processes keep exchanging time requests and burn a third of a core each.
+
 A step fails the run when it needs more than `max_rounds` rounds, or when it settles while an instance still waits for an input.
 
 HELICS' own iteration (`ITERATE_IF_NEEDED`) and event-driven re-granting were measured and rejected: both let a federate move on
 before all updates of the current time had reached it (decision D3 in `docs/decisions.md`).
+
+The run's clock is German standard time, UTC+1 without daylight saving. The core only compares naive times and never shifts a CSV; it shifts
+InfDB series, which are stored in UTC. A run elsewhere sets `timezone` on its `pv` nodes. A step lasts at least 1 s.
 
 ## Wiring (derived by the core from roles)
 
@@ -82,7 +89,7 @@ A storage reads `setpoint_w` > 0 as charging, clips it to what it can do, and pu
 ```yaml
 type: battery                       # the `type` used in experiments, unique
 summary: Home battery ...
-engine: OCHRE 0.9.2                 # the open-source simulator behind it, for docs and provenance
+engine: SimSES 2.1.1                # the open-source simulator behind it, for docs and provenance
 role: device                        # grid | device | controller
 model: gridlock_battery:Battery     # module:class, a gridlock_sdk.Model
 accepts_children: false             # device only: is it a site?
@@ -91,7 +98,7 @@ controllable: true                  # reads `setpoint_w`
 reads_voltage: false
 prepare: null                       # grid only: module run as `python -m <module> request.json response.json`
 config:                             # every key an experiment may set; anything else is refused
-  capacity: {kind: quantity, unit: Wh, required: true, min: 0, help: usable energy}
+  capacity: {kind: quantity, unit: Wh, required: true, min: 0, help: energy from empty to full}
 one_of: [[profile, standard_profile]]   # optional: exactly one key of each group must be set
 requires: {standard_profile: [annual_energy]}   # optional: setting a key demands others
 ```
@@ -100,7 +107,7 @@ Config field kinds. Every field may have `required`, `default` and `help`. An un
 
 | kind | YAML value | passed to the model as |
 |---|---|---|
-| `quantity` (`unit`, `min`, `max`, `infdb`) | `"5 kWh"`; a bare number only if `unit` is `dimensionless`; the word `infdb` if the field names an InfDB attribute (`infdb: annual_electricity`) | float in `unit` |
+| `quantity` (`unit`, `min`, `max`, `infdb`) | `"5 kWh"`; a bare number only if `unit` is `dimensionless`; `infdb` if the field names an InfDB attribute (`infdb: annual_electricity`), or `{infdb: {household: 3500 kWh}}`, see InfDB | float in `unit` |
 | `number` (`min`, `max`), `integer`, `boolean`, `string` | plain | same |
 | `choice` (`choices`) | string | string |
 | `duration` | `"24h"`, `"15min"`, or seconds | float seconds |
@@ -124,13 +131,16 @@ InfDB is a PostgreSQL database, read only by the core (`src/gridlock/infdb/`), b
 ```python
 fetch_grids(queries: Sequence[GridQuery], cache: Path) -> list[InfdbGrid]            # pylovo grids of a postcode
 fetch_demand(grid: InfdbGrid, loads: Mapping[int, LoadInfo], name: str, window: Window, cache: Path) -> dict[int, DemandSeries]
-annual_electricity(grid: InfdbGrid, loads: Mapping[int, LoadInfo], cache: Path) -> dict[int, float]   # Wh per load
+annual_electricity(grid: InfdbGrid, loads: Mapping[int, LoadInfo], cache: Path, household_wh: float | None = None) -> dict[int, float]   # Wh per load
+list_grids(plz: int) -> list[GridSummary]                                            # for `gridlock infdb PLZ`
 ```
 
 `infdb` as a grid source is `{plz, kcid, bcid, version}` or a list of them; `plz` alone selects every grid of the postcode.
 On the root it may resolve to many grids: each becomes a root instance `<id>_<plz>_<kcid>_<bcid>` with its own copy of the subtree.
 On a nested grid the query must resolve to exactly one grid per placed load (in the order of the placement list).
 A load's `infdb` values belong to the buildings connected at that pandapower load, so they need a grid that came from InfDB.
+pylovo ships 0 kWh as the annual consumption of a household, which is refused. `{infdb: {household: 3500 kWh}}` gives the value in the experiment;
+the number of households, and the consumption of businesses per floor area, still come from InfDB.
 
 ### Grid sources and `prepare`
 
@@ -170,7 +180,9 @@ The core refuses a nested net without exactly one slack, or whose slack `vn_kv` 
 ```
 
 Started as `<env python> -m gridlock_sdk <spec.json> --broker-port N` with the simulator folder's environment.
-Instances in one process must not feed each other: the core groups by (type, number of grids above the instance).
+The SDK imports the simulator before HELICS: libhelics carries parts of its own C++ runtime, and JAX and HiGHS crash when loaded after it.
+Instances in one process must not feed each other: the core groups by (type, number of grids above the instance) and names the processes
+`<type>-<n>`, from the top grid level down. The experiment's `processes: {hems: 3}` splits every such group into up to that many; results stay identical.
 `peers` lists every *other* process of the run.
 
 ## SDK
@@ -188,12 +200,36 @@ class Model(ABC):
 
 An input that has never been published is absent from `inputs`. Non-finite outputs and unknown or missing output ports fail the run.
 
+## Several machines (required; built after the single-machine run works)
+
+A run must be able to spread its processes over several machines. HELICS was kept for this reason. Until it is built, nothing may be added that prevents it:
+
+- a process needs only its spec, the files the spec names, its simulator folder and the broker's address;
+- processes exchange values through HELICS only, never through shared files or memory;
+- a run directory must be movable: paths in a spec have to be resolvable on another machine;
+- results do not depend on which process, or which machine, an instance runs on.
+
+Two launchers are required, behind one interface next to the local one (start a process on a machine, poll it, stop it, fetch its log and results):
+
+- **ssh**: the core runs on one machine and starts processes on the machines the experiment lists. No shared file system is assumed.
+- **slurm**: the core runs inside an allocation, takes the machines from it and starts processes as job steps (`srun`). A shared file system is assumed; compute nodes may have no internet access, so environments, InfDB data and nets are prepared before the job.
+
 ## Results
 
 Each process streams `results/<process>.csv` with the columns `step,instance,quantity,value`: every numeric output's converged value and whatever `end_step` returned.
 After the run the core merges them into `results.parquet` (`time`, `instance`, `quantity`, `value`).
 
 Run directory: `experiment.yaml` (verbatim copy), `run.json` (status, git commit, times, simulator versions), `spec/`, `nets/`, `series/`, `logs/<process>.log`, `results/`, `results.parquet`.
+
+## Rules the core adds
+
+- An experiment quantity needs a unit unless the field is dimensionless. In a manifest, a bare `min`, `max` or `default` is in the field's own unit.
+- `file`, `series` and `siblings` fields cannot have a default. An unset series field is absent from `context.series` and from `config`.
+- The id `site` is reserved inside a site. Grid manifests cannot define `file`, `network`, `infdb`, `folder` or `net`.
+- `placement: files` (grids only) puts the net `load_<i>.json|.xlsx` on load `i`, from `config.folder` or the folder named like the parent's file.
+- `placement: fill` with no free load left is an error; loads nobody claims stay at 0 W and are listed by `gridlock plan`.
+- A bad experiment leaves no run directory. A failed run keeps its own, with the error in `run.json`.
+- Exit codes: 0 completed, 1 failed run, 2 bad experiment, 130 interrupted.
 
 ## Failure
 

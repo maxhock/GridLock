@@ -1,0 +1,24 @@
+# One home simulated in full detail by OCHRE: envelope, heating and cooling,
+# water heater and every appliance. All others follow a standard profile.
+name: dwelling
+
+start: "2023-01-16T00:00"
+duration: 24h
+step: 15min
+
+federation:
+  id: street
+  type: grid
+  config:
+    file: grids/lv_rural_20kv.json
+  children:
+    # Without hpxml, schedule and weather this is the house that ships with OCHRE,
+    # in Denver. Give all three to simulate another building.
+    - id: home
+      type: dwelling
+      placement: 5                       # the far end of the first feeder
+
+    - id: neighbour
+      type: load
+      placement: fill
+      config: {standard_profile: h0_dyn, annual_energy: 3500 kWh}

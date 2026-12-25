@@ -1,0 +1,66 @@
+type: pv
+summary: Photovoltaic system that turns a weather series into AC power (PVWatts chain).
+engine: pvlib 0.16.2
+role: device
+model: gridlock_pv:PvSystem
+accepts_children: false
+observable: true
+controllable: false
+reads_voltage: false
+config:
+  peak_power:
+    kind: quantity
+    unit: W
+    required: true
+    min: 0
+    help: DC power of the modules at standard test conditions
+  tilt:
+    kind: quantity
+    unit: degree
+    min: 0
+    max: 90
+    default: 30 degree
+    help: angle between the modules and the ground
+  azimuth:
+    kind: quantity
+    unit: degree
+    min: 0
+    max: 360
+    default: 180 degree
+    help: direction the modules face, clockwise from north (180 = south)
+  latitude: {kind: quantity, unit: degree, required: true, min: -90, max: 90}
+  longitude:
+    kind: quantity
+    unit: degree
+    required: true
+    min: -180
+    max: 180
+    help: positive east of Greenwich
+  losses:
+    kind: quantity
+    unit: dimensionless
+    min: 0
+    max: 1
+    default: 0.14
+    help: share of DC power lost to soiling, shading, wiring, ... (PVWatts total)
+  inverter_efficiency:
+    kind: quantity
+    unit: dimensionless
+    min: 0
+    max: 1
+    default: 0.96
+    help: nominal efficiency; part-load behaviour follows the PVWatts inverter curve
+  timezone:
+    kind: string
+    default: Etc/GMT-1
+    help: >-
+      IANA time zone of the run's clock. The default is UTC+1 without daylight saving
+      (the sign is inverted in Etc names)
+  weather:
+    kind: series
+    required: true
+    help: weather at the site; the irradiance is global on the horizontal plane
+    columns:
+      temp_air_c: {unit: degC, required: true}
+      ghi_w_m2: {unit: W/m^2, required: true}
+      wind_speed_m_s: {unit: m/s, default: 1}

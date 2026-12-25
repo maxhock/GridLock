@@ -1,0 +1,57 @@
+# Homes with a heated building on two cold days: heat pump, PV, battery
+# and a planning energy management. A grid from a file instead of a library.
+name: homes
+
+start: "2023-01-08T00:00"
+duration: 48h
+step: 15min
+
+federation:
+  id: street
+  type: grid
+  config:
+    file: grids/lv_suburban_20kv.json   # relative to the data directory
+  children:
+    # A list makes one independent home per load: home_0, home_4, home_10.
+    - id: home
+      type: house
+      placement: [0, 4, 10]
+      config:
+        weather: weather/munich_synthetic_2023.csv
+        household: households/family_2023.csv
+        heat_pump_power: 4 kW            # electrical
+      children:
+        - id: pv
+          type: pv
+          config:
+            peak_power: 10 kW
+            tilt: 45 degree
+            latitude: 48.14 degree
+            longitude: 11.58 degree
+            weather: weather/munich_synthetic_2023.csv
+        - id: battery
+          type: battery
+          config: {capacity: 10 kWh, power: 5 kW}
+        - id: hems
+          type: hems
+          config:
+            controls: [battery]
+            horizon: 24h                 # the CSV files must cover the run plus this
+            tariff: prices/synthetic_dynamic_2023.csv
+            export_price_eur_per_kwh: 0.08
+
+    # A poorly insulated home: more heat loss, a larger heat pump, no PV.
+    - id: old
+      type: house
+      placement: 14
+      config:
+        weather: weather/munich_synthetic_2023.csv
+        household: households/family_2023.csv
+        heat_pump_power: 8 kW
+        resistance_wall_ambient: 0.006 K/W
+        resistance_window: 0.012 K/W
+
+    - id: neighbour
+      type: load
+      placement: fill
+      config: {standard_profile: h0_dyn, annual_energy: 3500 kWh}

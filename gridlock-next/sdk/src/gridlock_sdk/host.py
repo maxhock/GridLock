@@ -4,11 +4,14 @@ import csv
 import logging
 from collections import defaultdict
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
-from gridlock_sdk.bus import Bus
 from gridlock_sdk.model import Value
 from gridlock_sdk.spec import ProcessSpec
 from gridlock_sdk.stepping import Instance, ProtocolError
+
+if TYPE_CHECKING:
+    from gridlock_sdk.bus import Bus
 
 log = logging.getLogger("gridlock")
 
@@ -16,6 +19,10 @@ log = logging.getLogger("gridlock")
 def run_process(spec: ProcessSpec, broker_port: int) -> None:
     """Build every instance, take part in every step, stream the results."""
     model_class = spec.model_class()
+    # Only now: libhelics brings parts of its own C++ runtime, and extensions loaded
+    # after it use them. JAX and HiGHS then crash the interpreter (helics 3.6.1).
+    from gridlock_sdk.bus import Bus
+
     instances = [Instance(i, model_class(i.context)) for i in spec.instances]
     log.info("%s: %d instance(s) of %s", spec.process, len(instances), spec.model)
 
@@ -51,7 +58,7 @@ def run_process(spec: ProcessSpec, broker_port: int) -> None:
 
 def _run_step(
     spec: ProcessSpec,
-    bus: Bus,
+    bus: "Bus",
     instances: list[Instance],
     listeners: Mapping[str, list[tuple[Instance, str]]],
     step: int,
@@ -79,7 +86,7 @@ def _run_step(
     )
 
 
-def _publish(bus: Bus, pending: list[tuple[Instance, dict[str, Value]]]) -> bool:
+def _publish(bus: "Bus", pending: list[tuple[Instance, dict[str, Value]]]) -> bool:
     # A port may appear twice (begin_step, then solve); only the last value counts.
     latest = {
         instance.spec.outputs[port].key: value

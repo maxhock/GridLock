@@ -1,0 +1,35 @@
+type: hems
+summary: Home energy management that schedules the storages of a home against its tariff
+engine: CVXPY 1.9.1 with HiGHS 1.12.0
+role: controller
+model: gridlock_hems:Hems
+config:
+  controls:
+    kind: siblings
+    required: true
+    help: storages to command; every storage of the home must be listed
+  strategy:
+    kind: choice
+    choices: [mpc, self_consumption]
+    default: mpc
+    help: mpc plans the horizon at least cost, self_consumption follows the momentary surplus
+  horizon:
+    kind: horizon
+    default: 24h
+    help: how far mpc looks ahead (self_consumption uses only the current step)
+  tariff:
+    kind: series
+    columns:
+      import_price: {unit: dimensionless, required: true}
+    help: price of energy from the grid over time in EUR/kWh (mpc; instead of import_price_eur_per_kwh)
+  import_price_eur_per_kwh:
+    kind: number
+    help: constant price of energy from the grid (mpc; instead of tariff)
+  export_price_eur_per_kwh:
+    kind: number
+    help: constant payment for energy fed into the grid (required by mpc)
+  max_import:
+    kind: quantity
+    unit: W
+    min: 0
+    help: draw from the grid that mpc exceeds only when the storages cannot prevent it
