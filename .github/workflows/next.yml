@@ -1,0 +1,56 @@
+name: gridlock-next
+
+on:
+  pull_request:
+    paths: ["gridlock-next/**", ".github/workflows/next.yml"]
+concurrency:
+  group: next-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: gridlock-next
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install uv
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy src
+      - run: uv run pytest
+
+  part:
+    # Each has an environment of its own, so each is a job of its own.
+    strategy:
+      fail-fast: false
+      matrix:
+        folder:
+          - sdk
+          - tools
+          - simulators/battery
+          - simulators/hems
+          - simulators/house
+          - simulators/ochre_dwelling
+          - simulators/pandapower_grid
+          - simulators/profile_load
+          - simulators/pv
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install uv
+      - run: uv run --frozen pytest
+        working-directory: gridlock-next/${{ matrix.folder }}
+
+  e2e:
+    needs: [core, part]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install uv
+      - run: uv run pytest -m e2e

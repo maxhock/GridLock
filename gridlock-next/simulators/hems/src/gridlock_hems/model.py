@@ -22,7 +22,8 @@ class Hems(Model):
         config = context.config
         self._controls: list[str] = config["controls"]
         self._strategy: str = config["strategy"]
-        self._horizon: int = config["horizon"]
+        # The rule looks at nothing but the current step, whatever horizon is given.
+        self._horizon: int = config["horizon"] if self._strategy == "mpc" else 1
         self._step = 0
         self._recorded: dict[str, float] = {}
         if not self._controls:
@@ -116,7 +117,7 @@ class Hems(Model):
         return total
 
     def _read_import_price(self) -> Array:
-        """Return the import price of every step of the run plus the horizon."""
+        """Return the import price of every step that a plan can reach."""
         fixed = self.context.config["import_price_eur_per_kwh"]
         tariff = self.context.series.get("tariff")
         if (fixed is None) == (tariff is None):
@@ -126,7 +127,7 @@ class Hems(Model):
             )
         if tariff is not None:
             return np.array(tariff["import_price"])
-        return np.full(self.context.clock.steps + self._horizon, float(fixed))
+        return np.full(self.context.clock.steps + self._horizon - 1, float(fixed))
 
     def _read_export_price(self) -> float:
         price = self.context.config["export_price_eur_per_kwh"]

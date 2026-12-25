@@ -2,11 +2,13 @@
 
 import contextlib
 import logging
+import os
 import random
 import socket
 import subprocess
 import tempfile
 import threading
+from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -24,7 +26,6 @@ from gridlock.wiring import Process
 
 log = logging.getLogger(__name__)
 
-_ATTEMPTS = 50
 _CHECK_TIMEOUT_S = 120.0
 _ANSWER_TIMEOUT_S = 10.0
 _ACCEPT_S = 0.2
@@ -115,8 +116,9 @@ def _free_ports(count: int, allowed: range) -> range:
         raise RunError(
             f"this run needs {count} ports, but machines.ports allows {len(allowed)}"
         )
-    for _ in range(_ATTEMPTS):
-        first = random.randint(allowed.start, allowed.stop - count)
+    starts = range(allowed.start, allowed.stop - count + 1)
+    # Every place is tried, or the only gap in a narrow range could be missed.
+    for first in random.sample(starts, len(starts)):
         if all(_is_free(port) for port in range(first, first + count)):
             return range(first, first + count)
     raise RunError(
@@ -126,6 +128,10 @@ def _free_ports(count: int, allowed: range) -> range:
 
 def _is_free(port: int) -> bool:
     with contextlib.suppress(OSError), socket.socket() as probe:
+        if os.name != "nt":
+            # The ports of a run that just ended rest for a minute in TIME_WAIT, but
+            # can be listened on. On Windows the option would hide a real listener.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind(("", port))
         return True
     return False
@@ -135,19 +141,23 @@ def _check_network(
     processes: Sequence[Process], places: Mapping[str, Machine], ports: range
 ) -> None:
     """Try both directions of every connection, before HELICS would wait for ever."""
-    listeners = zip(processes, ports[2:], strict=True)
-    samples = {places[process.name]: (process, port) for process, port in listeners}
+    listeners: dict[Machine, list[str]] = defaultdict(list)
+    for process, port in zip(processes, ports[2:], strict=True):
+        listeners[places[process.name]].append(str(port))
+    # Any simulator of a machine will do: each environment has the SDK.
+    manifests = {places[process.name]: process.manifest for process in processes}
     with _answering(ports[0]):
-        for machine, (process, own_port) in samples.items():
+        for machine, own_ports in listeners.items():
             module = ["-m", "gridlock_sdk.network", machine.core_address]
-            command = [*module, str(ports[0]), str(own_port)]
-            failed, text = _run(machine, process.manifest, command)
+            command = [*module, str(ports[0]), *own_ports]
+            failed, text = _run(machine, manifests[machine], command)
             if failed:
                 raise RunError(
-                    f"{machine.name} and the core cannot reach each other: {text}\n"
-                    f"Open TCP ports {ports.start}-{ports.stop - 1} between all "
-                    "machines (machines.ports fixes the range), or set "
-                    "machines.address to an address of this computer they can reach."
+                    f"the network test of {machine.name} failed: {text}\n"
+                    f"If a connection is blocked, open TCP ports {ports.start}-"
+                    f"{ports.stop - 1} between all machines (machines.ports fixes the "
+                    "range), or set machines.address to an address of this computer "
+                    "they can reach."
                 )
 
 
@@ -172,7 +182,12 @@ def _run(
 def _answering(port: int) -> Iterator[None]:
     """Connect back to everybody who connects and says where they listen."""
     done = threading.Event()
-    with socket.create_server(("", port)) as server:
+    try:
+        listener = socket.create_server(("", port))
+    except OSError as error:
+        # Another run may have found the same ports free at the same moment.
+        raise RunError(f"port {port} was taken by another program: {error}") from error
+    with listener as server:
         server.settimeout(_ACCEPT_S)
         thread = threading.Thread(target=_answer, args=(server, done), daemon=True)
         thread.start()

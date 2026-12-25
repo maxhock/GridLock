@@ -70,7 +70,7 @@ def parse_series(value: object, spec: Field, data: Path) -> SeriesSource | Infdb
         return InfdbSeries(raw["infdb"], required[0], spec.columns[required[0]].unit)
     unknown = raw.keys() - {"file", "columns", "align"}
     if unknown or "file" not in raw:
-        raise ValueError(f"takes file, columns and align, not {sorted(raw)}")
+        raise ValueError(f"takes file, columns and align, not {sorted(map(str, raw))}")
     align = raw.get("align", "calendar")
     if align not in ("calendar", "start"):
         raise ValueError(f"align must be calendar or start, not '{align}'")
@@ -86,7 +86,8 @@ def _map_columns(given: object, spec: Field, file: Path) -> dict[str, str]:
         raise ValueError("columns must map a name of this field to a CSV column")
     unknown = given.keys() - spec.columns.keys()
     if unknown:
-        raise ValueError(f"has no column {sorted(unknown)}; it has {[*spec.columns]}")
+        names = sorted(map(str, unknown))
+        raise ValueError(f"has no column {names}; it has {[*spec.columns]}")
     present = list(_read_csv(file).columns)
     mapping = {}
     for name, column in spec.columns.items():
@@ -104,7 +105,7 @@ def _map_columns(given: object, spec: Field, file: Path) -> dict[str, str]:
 def _read_csv(path: Path) -> pd.DataFrame:
     try:
         table = pd.read_csv(path)
-    except (ValueError, UnicodeDecodeError) as error:
+    except (OSError, ValueError) as error:
         raise ValueError(f"{path} is not a readable CSV: {error}") from error
     if TIME not in table.columns:
         raise ValueError(f"{path} has no '{TIME}' column")
@@ -158,13 +159,14 @@ def read_samples(source: SeriesSource, clock: Clock) -> Samples:
 def align_series(
     source: SeriesSource, spec: Field, clock: Clock, forecast_steps: int
 ) -> pd.DataFrame:
-    """Return the field's table with one row per step of the run and its forecast."""
+    """Return the field's table: `Clock.rows` rows, one per step."""
     samples = read_samples(source, clock)
-    steps = clock.steps + forecast_steps
+    steps = clock.rows(forecast_steps)
     needed = steps * clock.step_s
     if samples.times[0] > _TOLERANCE_S or samples.end < needed - _TOLERANCE_S:
         have = [clock.time(s / clock.step_s) for s in (samples.times[0], samples.end)]
-        forecast = f" including {forecast_steps} forecast steps" * bool(forecast_steps)
+        ahead = steps - clock.steps
+        forecast = f", {ahead} step(s) past its end for the forecast" * bool(ahead)
         raise ValueError(
             f"{source.file} covers {have[0].isoformat()} to {have[1].isoformat()}, "
             f"but the run needs {clock.start.isoformat()} to "

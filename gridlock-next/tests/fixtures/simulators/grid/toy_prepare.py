@@ -10,12 +10,15 @@ request, response = map(Path, sys.argv[1:])
 nets = {}
 for name, wanted in json.loads(request.read_text())["nets"].items():
     source = wanted["source"]
+    print("INFO preparing", name)
     if "network" in source:
         if source["network"] not in BUILT_IN:
             sys.exit(f"no network called {source['network']}")
         net = BUILT_IN[source["network"]]
     else:
         net = json.loads(Path(source["file"]).read_text())
+    if net.get("own_power"):
+        print("WARNING own power removed")
     Path(wanted["output"]).write_text(json.dumps(net))
     nets[name] = {
         "buses": len(net["loads"]) + 1,

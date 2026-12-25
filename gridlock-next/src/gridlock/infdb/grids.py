@@ -22,7 +22,7 @@ GridId = tuple[int, int]
 OLD_PYLOVO = "The database was written by a pylovo too old for GridLock; migrate it."
 GRID_COLUMNS = {
     "version": ("version_id", "created_at"),
-    "grid_result": ("version_id", "plz", "kcid", "bcid", "grid"),
+    "grid_result": ("grid_result_id", "version_id", "plz", "kcid", "bcid", "grid"),
 }
 
 
@@ -37,13 +37,18 @@ def fetch_grids(queries: Sequence[GridQuery], cache: Path) -> list[InfdbGrid]:
     if any(grids is None for grids in found):
         with connect(settings) as connection:
             require_columns(connection, "pylovo", GRID_COLUMNS, OLD_PYLOVO)
-            found = [
-                _download(connection, settings, query, cache)
-                if grids is None
-                else grids
-                for query, grids in zip(queries, found, strict=True)
-            ]
+            # What replaces cached nets comes first and the cache is asked again after
+            # it, or a net could be returned with the stamp of the one it replaced.
+            for i in sorted(range(len(queries)), key=lambda i: _by_cache(queries[i])):
+                found[i] = _from_cache(settings, queries[i], cache) or _download(
+                    connection, settings, queries[i], cache
+                )
     return [grid for grids in found for grid in grids or []]
+
+
+def _by_cache(query: GridQuery) -> tuple[bool, bool]:
+    """Order queries by how much they rely on the cache."""
+    return query.version is not None, query.kcid is not None
 
 
 def list_grids(plz: int) -> list[GridSummary]:
@@ -72,12 +77,22 @@ def list_grids(plz: int) -> list[GridSummary]:
     return [GridSummary(*row) for row in rows]
 
 
-def _grid(
+def _net_path(
     settings: Settings, version: str, plz: int, grid_id: GridId, cache: Path
-) -> InfdbGrid:
+) -> Path:
     kcid, bcid = grid_id
-    folder = _folder(settings, version, cache)
-    return InfdbGrid(plz, kcid, bcid, version, folder / f"{plz}_{kcid}_{bcid}.json")
+    return _folder(settings, version, cache) / f"{plz}_{kcid}_{bcid}.json"
+
+
+def _stamp_path(net: Path) -> Path:
+    """Path of a net's stamp, written after the net."""
+    return net.with_suffix(".id.json")
+
+
+def _cached_stamp(net: Path) -> str | None:
+    """Return the stamp of a cached net; None if there is no complete one."""
+    stamp = _stamp_path(net)
+    return json.loads(stamp.read_text()) if net.exists() and stamp.exists() else None
 
 
 def _folder(settings: Settings, version: str, cache: Path) -> Path:
@@ -85,8 +100,8 @@ def _folder(settings: Settings, version: str, cache: Path) -> Path:
 
 
 def _postcode_index(settings: Settings, version: str, plz: int, cache: Path) -> Path:
-    """Path of the list of a postcode's grids, written once all of them are there."""
-    return _folder(settings, version, cache) / f"{plz}.index.json"
+    """Path of a postcode's grids and stamps, written once all of them are there."""
+    return _folder(settings, version, cache) / f"{plz}.stamps.json"
 
 
 def _from_cache(
@@ -95,15 +110,23 @@ def _from_cache(
     """Return the grids of a query that pins its version, if all are cached."""
     if query.version is None:
         return None
-    ids = _pinned_id(query)
-    if ids is None:
+    if query.kcid is not None and query.bcid is not None:
+        stamps: dict[GridId, str | None] = {(query.kcid, query.bcid): None}
+    else:
         index = _postcode_index(settings, query.version, query.plz, cache)
         if not index.exists():
             return None
-        ids = [(kcid, bcid) for kcid, bcid in json.loads(index.read_text())]
-    grids = [_grid(settings, query.version, query.plz, id_, cache) for id_ in ids]
-    if not all(grid.path.exists() for grid in grids):
-        return None
+        stamps = {
+            (kcid, bcid): stamp for kcid, bcid, stamp in json.loads(index.read_text())
+        }
+    grids = []
+    for id_, expected in stamps.items():
+        path = _net_path(settings, query.version, query.plz, id_, cache)
+        stamp = _cached_stamp(path)
+        # One grid of the postcode may have been replaced by a newer generation since.
+        if stamp is None or expected not in (None, stamp):
+            return None
+        grids.append(InfdbGrid(query.plz, *id_, query.version, path, stamp))
     for grid in grids:
         files.log_reuse(f"InfDB grid {grid.name} version {grid.version}", grid.path)
     return grids
@@ -122,23 +145,30 @@ def _download(
     cache: Path,
 ) -> list[InfdbGrid]:
     version = _resolve_version(connection, query)
-    available = _grid_ids(connection, version, query.plz)
-    ids = _pinned_id(query) or available
-    if not set(ids) <= set(available):
+    available = _stamps(connection, version, query.plz)
+    ids = _pinned_id(query) or [*available]
+    if not set(ids) <= available.keys():
         raise InfdbError(
             f"InfDB version '{version}' has no grid kcid={query.kcid}, "
             f"bcid={query.bcid} in postcode {query.plz}. Its grids (kcid, bcid): "
             f"{', '.join(map(str, available))}"
         )
-    grids = [_grid(settings, version, query.plz, id_, cache) for id_ in ids]
-    missing = [grid for grid in grids if not grid.path.exists()]
+    grids = [
+        InfdbGrid(
+            *(query.plz, *id_, version),
+            path=_net_path(settings, version, query.plz, id_, cache),
+            stamp=available[id_],
+        )
+        for id_ in ids
+    ]
+    missing = [grid for grid in grids if _cached_stamp(grid.path) != grid.stamp]
     for grid in grids:
         if grid not in missing:
             files.log_reuse(f"InfDB grid {grid.name} version {version}", grid.path)
     _download_nets(connection, missing)
     if query.kcid is None:
         index = _postcode_index(settings, version, query.plz, cache)
-        files.write(index, json.dumps(ids))
+        files.write(index, json.dumps([[*id_, available[id_]] for id_ in ids]))
     return grids
 
 
@@ -167,14 +197,22 @@ def _resolve_version(connection: psycopg.Connection[Any], query: GridQuery) -> s
     return query.version
 
 
-def _grid_ids(
+def _stamps(
     connection: psycopg.Connection[Any], version: str, plz: int
-) -> list[GridId]:
-    return connection.execute(
-        "SELECT kcid, bcid FROM pylovo.grid_result"
-        " WHERE version_id = %s AND plz = %s ORDER BY kcid, bcid",
+) -> dict[GridId, str]:
+    """Return what tells each grid of a postcode from later ones with the same id.
+
+    A grid that is deleted and generated again gets a new `grid_result_id`. The time of
+    the version is there because two databases, reached one after the other through the
+    same local port, both count from 1.
+    """
+    rows = connection.execute(
+        "SELECT g.kcid, g.bcid, g.grid_result_id, extract(epoch FROM v.created_at)"
+        "  FROM pylovo.grid_result g JOIN pylovo.version v USING (version_id)"
+        " WHERE g.version_id = %s AND g.plz = %s ORDER BY g.kcid, g.bcid",
         (version, plz),
     ).fetchall()
+    return {(kcid, bcid): f"{id_} of {created}" for kcid, bcid, id_, created in rows}
 
 
 def _download_nets(
@@ -196,6 +234,7 @@ def _download_nets(
             unusable.append(f"{grid.name} (not a pandapower net)")
         else:
             files.write(grid.path, text)
+            files.write(_stamp_path(grid.path), json.dumps(grid.stamp))
             logger.info("InfDB grid %s version %s: downloaded", grid.name, grid.version)
     if unusable:
         raise InfdbError(

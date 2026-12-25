@@ -17,6 +17,16 @@ GOOD = {
 }
 
 
+NUMBER = {"kind": "number"}
+WATTS = {"kind": "quantity", "unit": "W"}
+
+
+def when(by_choice):
+    """Return the changes that add conditions on a choice 'a' beside a number 'n'."""
+    choice = {"kind": "choice", "choices": ["fast"]}
+    return {"config": {"a": choice, "n": NUMBER}, "when": {"a": by_choice}}
+
+
 def problems(tmp_path, **changes):
     folder = tmp_path / "x"
     folder.mkdir(exist_ok=True)
@@ -75,6 +85,19 @@ def test_defaults_are_read_in_the_unit_of_the_field(tmp_path):
         ({"config": {"a": {"kind": "choice"}}}, "a choice needs 'choices'"),
         ({"config": {"a": {"kind": "series"}}}, "a series needs 'columns'"),
         ({"config": {"a": {"kind": "horizon"}}}, "'horizon' field is only for"),
+        ({"when": {"a": {"b": {}}}}, "when: a: has no choice b"),
+        (when({"slow": {}}), "when: a: has no choice slow"),
+        (when({"fast": {"asks": ["n"]}}), "when: a.fast: takes requires, one_of"),
+        (when({"fast": {"requires": ["m"]}}), "a.fast: names unknown key(s) m"),
+        (when({"fast": {"one_of": [["n", "m"]]}}), "a.fast: names unknown key(s) m"),
+        (when({"fast": {"one_step": True}}), "'one_step' needs a field of kind"),
+        (when(["fast"]), "when: "),
+        ({"order": [["n", "m"]], "config": {"n": NUMBER}}, "'order' needs number"),
+        (
+            {"order": [["n", "w"]], "config": {"n": NUMBER, "w": WATTS}},
+            "'order' needs number fields with the same unit and without 'infdb', "
+            "not n, w",
+        ),
     ],
 )
 def test_manifest_rules(tmp_path, changes, message):

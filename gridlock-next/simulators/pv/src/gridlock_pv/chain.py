@@ -11,6 +11,8 @@ from pvlib.modelchain import ModelChain
 from pvlib.pvsystem import PVSystem
 from pvlib.temperature import TEMPERATURE_MODEL_PARAMETERS
 
+from gridlock_pv.hourly import shape_hourly
+
 # PVWatts v5 "premium" crystalline silicon modules.
 _POWER_TEMPERATURE_COEFFICIENT = -0.0035
 _CELL_TEMPERATURE = TEMPERATURE_MODEL_PARAMETERS["sapm"]["open_rack_glass_polymer"]
@@ -30,9 +32,14 @@ class Plant:
 
 @dataclass(frozen=True)
 class Weather:
-    """Mean weather of consecutive steps; `first_middle` is the first one's middle."""
+    """Mean weather of consecutive steps.
+
+    `first_middle` is the middle of the first step, which starts `into_hour_s` after a
+    full hour of the run's clock.
+    """
 
     first_middle: pd.Timestamp
+    into_hour_s: float
     step_s: float
     temp_air_c: tuple[float, ...]
     ghi_w_m2: tuple[float, ...]
@@ -52,7 +59,13 @@ def unit_power(plant: Plant, weather: Weather) -> np.ndarray:
         freq=pd.Timedelta(seconds=weather.step_s),
     )
     location = Location(plant.latitude, plant.longitude)
-    ghi = np.asarray(weather.ghi_w_m2)
+    ghi = shape_hourly(
+        np.asarray(weather.ghi_w_m2),
+        weather.first_middle,
+        weather.step_s,
+        weather.into_hour_s,
+        location,
+    )
     zenith = location.get_solarposition(times)["zenith"]
     parts = irradiance.erbs(ghi, zenith, times)
     chain = ModelChain.with_pvwatts(

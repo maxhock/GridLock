@@ -24,6 +24,8 @@ _CAUSE_S = 5.0
 _LOG_TAIL = 40
 _STEP = re.compile(r"\bstep (\d+)/(\d+):")
 _TRACEBACK = "Traceback (most recent call last)"
+# HELICS logs this and then fails like after a lost connection.
+_PORT_TAKEN = "Unable to bind"
 _FOLLOW_UP = re.compile(r"Helics\w*(Exception|Error)|another process has left the run")
 
 _CONNECTION_LOST = (
@@ -45,7 +47,10 @@ class _Child:
 
     def is_cause(self) -> bool:
         """Tell an own failure from one HELICS passed on from another process."""
-        _, found, traceback = self._text().rpartition(_TRACEBACK)
+        text = self._text()
+        if _PORT_TAKEN in text:
+            return True
+        _, found, traceback = text.rpartition(_TRACEBACK)
         if not found:
             return True
         # HELICS writes its own lines into the log, also into the middle of a traceback.

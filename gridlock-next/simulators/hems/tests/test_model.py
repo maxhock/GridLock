@@ -35,6 +35,8 @@ def battery(energy_wh=2500.0):
         "max_energy_wh": 8000.0,
         "max_charge_w": 4000.0,
         "max_discharge_w": 4000.0,
+        "rated_charge_w": 4000.0,
+        "rated_discharge_w": 4000.0,
         "charge_efficiency": 0.95,
         "discharge_efficiency": 0.95,
     }
@@ -55,7 +57,7 @@ def home(hours):
 
 def run_closed_loop(ctx):
     """Let the controller drive a battery; return set points, grid W and energy Wh."""
-    load, pv = home(ctx.clock.steps + ctx.forecast_steps)
+    load, pv = home(ctx.clock.steps + ctx.forecast_steps - 1)
     model = Hems(ctx)
     energy = 500.0
     setpoints, grid, stored = [], [], []
@@ -87,7 +89,7 @@ def cost_eur(grid_w, energy_wh, prices):
 
 
 def test_mpc_beats_self_consumption_with_a_dynamic_tariff():
-    hour = np.arange(144 + 24)
+    hour = np.arange(144 + 24 - 1)
     tariff = 0.3 + 0.15 * np.cos((hour % 24 - 19) / 12 * np.pi)
     _, mpc_grid, mpc_energy = run_closed_loop(context(144, tariff=tariff))
     _, rule_grid, rule_energy = run_closed_loop(
@@ -125,7 +127,7 @@ def test_solve_is_repeatable_and_follows_surplus_and_load(strategy):
 
 def test_tariff_follows_the_step():
     # Expensive in hour 1 of the run only: hour 0 must see it coming.
-    tariff = np.array([0.2, 0.6, 0.2, 0.2, 0.2])
+    tariff = np.array([0.2, 0.6, 0.2, 0.2])
     ctx = context(2, horizon=3, tariff=tariff)
 
     def inputs(step, early):

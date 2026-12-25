@@ -1,6 +1,7 @@
 # A synthetic low-voltage grid from an InfDB database: one grid of postcode 91359.
-# The connection is read from the environment, see .env.example. Downloads are
-# cached, so only the first run needs the database.
+# The connection is read from the environment, see .env.example. Downloads are cached.
+# With a `version` beside plz, only the first run needs the database; without one,
+# every run asks it for the newest version.
 name: infdb
 
 start: "2023-01-16T00:00"

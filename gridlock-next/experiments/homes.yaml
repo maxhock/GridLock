@@ -36,7 +36,7 @@ federation:
           type: hems
           config:
             controls: [battery]
-            horizon: 24h                 # the CSV files must cover the run plus this
+            horizon: 24h                 # the CSV files must reach this far past the start of the last step
             tariff: prices/synthetic_dynamic_2023.csv
             export_price_eur_per_kwh: 0.08
 

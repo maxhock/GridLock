@@ -1,4 +1,7 @@
-"""BDEW standard load profiles from demandlib on the time axis of a run."""
+"""BDEW standard load profiles from demandlib on the time axis of a run.
+
+The profiles are defined in legal time, the run's clock is UTC+1 all year.
+"""
 
 import warnings
 from datetime import datetime, timedelta
@@ -10,6 +13,8 @@ import pandas as pd
 from demandlib import bdew
 
 _QUARTER_S = 900.0
+_CLOCK = "Etc/GMT-1"  # UTC+1; Etc names invert the sign
+_LEGAL_TIME = "Europe/Berlin"
 _REVISION_2025 = {
     "g25": bdew.G25,
     "h25": bdew.H25,
@@ -44,7 +49,7 @@ def unit_power(profile: str, start: datetime, step_s: float, steps: int) -> np.n
 
 @cache
 def _unit_year(profile: str, year: int) -> np.ndarray:
-    """Return the quarter-hourly power (W) of a calendar year that uses 1 Wh."""
+    """Return the power (W) per quarter hour of a year on the clock that uses 1 Wh."""
     public_holidays = list(holidays.country_holidays("DE", years=year))
     # ElecSlp sets a process-wide filter that turns every later warning into an error.
     with warnings.catch_warnings():
@@ -59,7 +64,18 @@ def _unit_year(profile: str, year: int) -> np.ndarray:
         else:
             profiles = bdew.ElecSlp(year, holidays=public_holidays).get_profiles()
             values = profiles[profile]
-    power = values.to_numpy(dtype=float)
+    power = values.to_numpy(dtype=float)[_legal_quarters(year)]
     # The published profiles miss their nominal annual energy by up to a percent,
-    # depending on the year's weekdays; the experiment states the energy to meet.
+    # depending on the year's weekdays, and legal time skips an hour in spring that it
+    # repeats in autumn; the experiment states the energy to meet.
     return power / (power.sum() * _QUARTER_S / 3600)
+
+
+def _legal_quarters(year: int) -> np.ndarray:
+    """Return which quarter hour of the legal year each one on the clock is."""
+    start = pd.Timestamp(year, 1, 1)
+    clock = pd.date_range(
+        start, pd.Timestamp(year + 1, 1, 1), freq="15min", inclusive="left", tz=_CLOCK
+    )
+    legal = clock.tz_convert(_LEGAL_TIME).tz_localize(None)
+    return ((legal - start) // pd.Timedelta(seconds=_QUARTER_S)).to_numpy()

@@ -1,6 +1,7 @@
 """The run directory: provenance, merged results and their summary."""
 
 import json
+import secrets
 import subprocess
 from collections.abc import Iterator, Mapping
 from datetime import datetime
@@ -24,18 +25,14 @@ _LOADING = "loading_percent"
 
 
 def create_run_dir(runs: Path, name: str) -> Path:
-    """Create a new directory; runs of the same second get a number."""
+    """Create a new directory whose name no other run has, wherever that one is."""
     runs.mkdir(parents=True, exist_ok=True)
-    stamp = f"{name}_{datetime.now():%Y%m%d_%H%M%S}"
-    number = 1
-    while True:
-        path = runs.resolve() / (stamp if number == 1 else f"{stamp}_{number}")
-        try:
-            path.mkdir()
-        except FileExistsError:
-            number += 1
-        else:
-            return path
+    # The name is the run's key in the results database, which other computers and
+    # other runs directories share; the time alone would mix the rows of two runs.
+    unique = f"{datetime.now():%Y%m%d_%H%M%S}_{secrets.token_hex(3)}"
+    path = runs.resolve() / f"{name}_{unique}"
+    path.mkdir()
+    return path
 
 
 class RunRecord:

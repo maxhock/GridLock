@@ -21,7 +21,7 @@ Everything is synthetic; nothing describes a real grid, place or person.
 - **Household** switches appliances at random, most often when demandlib's BDEW profile H25 is high.
 
 All times are UTC+1 without daylight saving. A value holds from its time to the next.
-The tables cover 2023 exactly, so a run with a 24 h forecast must end by December 30, 24:00.
+The tables cover 2023 exactly, so a run with a 24 h forecast must end by December 31, 00:00, plus one step.
 
 ```bash
 uv run python make_example_data.py   # rewrite ../data

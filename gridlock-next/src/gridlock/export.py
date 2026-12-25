@@ -9,7 +9,8 @@ import csv
 import json
 import logging
 import threading
-from collections.abc import Iterable
+import time
+from collections.abc import Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -51,17 +52,31 @@ CREATE INDEX IF NOT EXISTS result_lookup
 _HYPERTABLE = """
 SELECT create_hypertable('gridlock.result', 'time', if_not_exists => true)
 """
-# Serialises writers: concurrent CREATE ... IF NOT EXISTS can fail in PostgreSQL,
-# and two exports of one run would both find nothing to replace.
-_LOCK = "SELECT pg_advisory_xact_lock(hashtext('gridlock.export'))"
+_EXISTING = (
+    "SELECT to_regclass('gridlock.result'), to_regclass('gridlock.result_lookup')"
+)
+# Concurrent CREATE ... IF NOT EXISTS can fail in PostgreSQL.
+_CREATION_LOCK = "SELECT pg_advisory_xact_lock(hashtext('gridlock.export'))"
+# One connection owns the rows of a run at a time and keeps the lock until it ends: two
+# that take turns would both add them. A connection we have given up still owns them
+# while the server is working for it, and could commit after its successor.
+_RUN_LOCK = "SELECT pg_advisory_lock(hashtext('gridlock.export'), hashtext(%s))"
+# Longer than a server needs to notice that the run which just ended has hung up.
+_RUN_LOCK_TIMEOUT = "SET LOCAL lock_timeout = '5s'"
 _CONNECT_TIMEOUT_S = 10
-# Bounds how long a database that stops answering can hold up the end of a run.
+# Ends waiting for locks and for a lost network. A server that freezes while its host
+# still answers is noticed by nothing but `_PATIENCE_S`. The keepalives make the server
+# notice a lost client, or it would keep the run's lock for two hours.
 _LIVE_OPTIONS = {
-    "options": "-c statement_timeout=30s -c lock_timeout=30s",
+    "options": "-c statement_timeout=30s -c lock_timeout=30s -c tcp_keepalives_idle=10"
+    " -c tcp_keepalives_interval=5 -c tcp_keepalives_count=3",
     "tcp_user_timeout": 30_000,
 }
 _LIVE_INTERVAL_S = 2.0
-_LIVE_CHUNK_BYTES = 8_000_000
+_CHUNK_BYTES = 8_000_000
+# How long the end of a run waits for a database that takes nothing any more. Not a
+# limit on the whole, which would cut off a large backlog that is getting through.
+_PATIENCE_S = 60.0
 
 Row = tuple[Any, str, str, float]
 
@@ -83,32 +98,33 @@ def check_database(url: str) -> None:
 
 
 def export_run(run_dir: Path, url: str) -> int:
-    """Write a completed run in one transaction; return the number of rows.
+    """Write a run that has ended, in one transaction; return the number of rows.
 
-    A run that is already there is replaced, so an export can be repeated.
+    A run that is already there is replaced, so an export can be repeated. Of a failed
+    or aborted run there is what its processes had sent.
     """
     run_dir = run_dir.resolve()
     record = _read_record(run_dir)
-    if record["status"] != "completed":
-        raise RunError(f"{run_dir} is {record['status']}; only completed runs export")
-    rows = 0
+    if record["status"] == "running":
+        raise RunError(
+            f"{run_dir} is still running according to its {RUN_FILE}; "
+            "export it when it has ended"
+        )
     try:
         with psycopg.connect(url, connect_timeout=_CONNECT_TIMEOUT_S) as connection:
+            _own(connection, run_dir)
             _create_tables(connection)
             _write_record(connection, run_dir, record)
             _delete_results(connection, run_dir.name)
-            for batch in pq.ParquetFile(run_dir / RESULTS).iter_batches(
-                columns=["time", "instance", "quantity", "value"]
-            ):
-                columns = (column.to_pylist() for column in batch)
-                _copy(connection, run_dir.name, zip(*columns, strict=True))
-                rows += len(batch)
-    except psycopg.Error as error:
+            return sum(
+                _copy(connection, run_dir.name, rows)
+                for rows in _finished_rows(run_dir, record)
+            )
+    except (psycopg.Error, ValueError) as error:
         raise RunError(
-            f"Exporting {run_dir} failed: {error}. Its files are complete; "
+            f"Exporting {run_dir} failed: {error}. Its files are untouched; "
             f"repeat with: gridlock export {run_dir}"
         ) from error
-    return rows
 
 
 class LiveExport:
@@ -117,22 +133,29 @@ class LiveExport:
     Problems with the database are logged and retried, never raised, until
     `finish`. A new connection starts the run's rows from scratch: after a lost
     connection nobody can tell whether the last commit was made.
+
+    Only the thread touches the connection, so that nothing the database does can hold
+    up the run for longer than `finish` is willing to wait.
     """
 
     def __init__(
-        self, run_dir: Path, url: str, interval_s: float = _LIVE_INTERVAL_S
+        self,
+        run_dir: Path,
+        url: str,
+        interval_s: float = _LIVE_INTERVAL_S,
+        patience_s: float = _PATIENCE_S,
     ) -> None:
         """Start following a run whose `run.json` has been written."""
         self._run_dir = run_dir.resolve()
         self._url = url
         self._interval_s = interval_s
+        self._patience_s = patience_s
+        self._last_progress = time.monotonic()
         self._connection: psycopg.Connection | None = None
         self._offsets: dict[Path, int] = {}
-        self._reported = False
-        clock = _read_record(self._run_dir)["clock"]
-        self._clock = Clock(
-            datetime.fromisoformat(clock["start"]), clock["step_s"], clock["steps"]
-        )
+        self._error: Exception | None = None
+        """What the last attempt to send something ended with."""
+        self._clock = _read_clock(_read_record(self._run_dir))
         self._stop = threading.Event()
         # A daemon, so that a hanging database cannot keep the program alive.
         self._thread = threading.Thread(
@@ -145,49 +168,67 @@ class LiveExport:
 
         Raises RunError if the database does not hold the complete run afterwards.
         """
+        self._last_progress = time.monotonic()
         self._stop.set()
-        self._thread.join()
-        try:
-            self._sync()
-        except psycopg.Error as error:
-            self._disconnect()
-            if _read_record(self._run_dir)["status"] == "completed":
-                log.warning("Live export was interrupted; exporting the whole run")
-                export_run(self._run_dir, self._url)
-            else:
-                raise RunError(
-                    f"The results database misses the end of {self._run_dir}: {error}"
-                ) from error
-        self._disconnect()
+        while self._thread.is_alive():
+            left = self._last_progress + self._patience_s - time.monotonic()
+            if left <= 0:
+                raise self._incomplete(f"no progress for {self._patience_s:g} s")
+            try:
+                self._thread.join(left)
+            except KeyboardInterrupt:
+                log.warning("%s", self._incomplete("interrupted"))
+                raise
+        if self._error:
+            raise self._incomplete(self._error) from self._error
+
+    def _incomplete(self, reason: object) -> RunError:
+        return RunError(
+            f"The results database misses the end of {self._run_dir}: {reason}. "
+            f"The files are untouched; repeat with: gridlock export {self._run_dir}"
+        )
 
     def _follow(self) -> None:
         while not self._stop.wait(self._interval_s):
-            try:
-                self._sync()
-            except psycopg.Error as error:
-                self._disconnect()
-                if not self._reported:
-                    log.warning("Live export paused, will retry: %s", error)
-                self._reported = True
-            else:
-                if self._reported:
-                    log.warning("Live export resumed")
-                self._reported = False
+            failed_before = self._error is not None
+            self._try_sync()
+            if self._error and not failed_before:
+                log.warning("Live export paused, will retry: %s", self._error)
+            elif failed_before and not self._error:
+                log.warning("Live export resumed")
+        self._try_sync()
+        if self._error:
+            # The connection may have died unnoticed since the last time it was used.
+            self._try_sync()
+        self._disconnect()
+
+    def _try_sync(self) -> None:
+        try:
+            self._sync()
+        except Exception as error:
+            # Whatever it is: raised here it would end the thread, and nobody knew.
+            self._disconnect()
+            self._error = error
+        else:
+            self._error = None
 
     def _sync(self) -> None:
         """Send every complete line that is not in the database yet."""
-        if self._connection is None:
-            self._connect()
-        assert self._connection is not None
-        with self._connection.transaction():
-            _write_record(self._connection, self._run_dir, _read_record(self._run_dir))
-        for path in sorted((self._run_dir / "results").glob("*.csv")):
-            while chunk := self._read_new(path):
-                with self._connection.transaction():
-                    _copy(self._connection, self._run_dir.name, self._rows(chunk))
+        # Read before the rows and written after them: a run that the database calls
+        # completed has all its rows.
+        record = _read_record(self._run_dir)
+        connection = self._connection or self._connect()
+        for path in _result_files(self._run_dir):
+            for chunk in _whole_lines(path, self._offsets.get(path, 0)):
+                with connection.transaction():
+                    _copy(connection, self._run_dir.name, _parse(chunk, self._clock))
                 self._offsets[path] = self._offsets.get(path, 0) + len(chunk)
+                self._last_progress = time.monotonic()
+        with connection.transaction():
+            _write_record(connection, self._run_dir, record)
+        self._last_progress = time.monotonic()
 
-    def _connect(self) -> None:
+    def _connect(self) -> psycopg.Connection:
         connection = psycopg.connect(
             self._url,
             connect_timeout=_CONNECT_TIMEOUT_S,
@@ -195,33 +236,64 @@ class LiveExport:
             **_LIVE_OPTIONS,  # type: ignore[arg-type]
         )
         try:
+            _own(connection, self._run_dir)
+            _create_tables(connection)
+            unfinished = _read_record(self._run_dir) | {"status": "running"}
             with connection.transaction():
-                _create_tables(connection)
+                _write_record(connection, self._run_dir, unfinished)
                 _delete_results(connection, self._run_dir.name)
         except BaseException:
             connection.close()
             raise
         self._connection = connection
         self._offsets = {}
+        self._last_progress = time.monotonic()
+        return connection
 
     def _disconnect(self) -> None:
         if self._connection is not None:
             self._connection.close()
             self._connection = None
 
-    def _read_new(self, path: Path) -> bytes:
-        """Return unsent whole lines; a process may be in the middle of one."""
-        with path.open("rb") as handle:
-            handle.seek(self._offsets.get(path, 0))
-            chunk = handle.read(_LIVE_CHUNK_BYTES)
-        return chunk[: chunk.rfind(b"\n") + 1]
 
-    def _rows(self, chunk: bytes) -> Iterable[Row]:
-        for step, instance, quantity, value in csv.reader(
-            chunk.decode("utf-8").splitlines()
+def _result_files(run_dir: Path) -> list[Path]:
+    return sorted((run_dir / "results").glob("*.csv"))
+
+
+def _whole_lines(path: Path, offset: int = 0) -> Iterator[bytes]:
+    """Yield a file in chunks of whole lines; its writer may be in the middle of one."""
+    with path.open("rb") as handle:
+        while True:
+            handle.seek(offset)
+            chunk = handle.read(_CHUNK_BYTES)
+            lines = chunk[: chunk.rfind(b"\n") + 1]
+            if not lines:
+                return
+            yield lines
+            offset += len(lines)
+
+
+def _parse(lines: bytes, clock: Clock) -> Iterator[Row]:
+    for step, instance, quantity, value in csv.reader(
+        lines.decode("utf-8").splitlines()
+    ):
+        if step != "step":
+            yield clock.time(int(step)), instance, quantity, float(value)
+
+
+def _finished_rows(run_dir: Path, record: dict[str, Any]) -> Iterator[Iterable[Row]]:
+    """Yield the rows of a run that has ended, in batches."""
+    if record["status"] == "completed":
+        for batch in pq.ParquetFile(run_dir / RESULTS).iter_batches(
+            columns=["time", "instance", "quantity", "value"]
         ):
-            if step != "step":
-                yield self._clock.time(int(step)), instance, quantity, float(value)
+            yield zip(*(column.to_pylist() for column in batch), strict=True)
+        return
+    # Only a completed run has its results merged.
+    clock = _read_clock(record)
+    for path in _result_files(run_dir):
+        for lines in _whole_lines(path):
+            yield _parse(lines, clock)
 
 
 def _read_record(run_dir: Path) -> dict[str, Any]:
@@ -231,12 +303,34 @@ def _read_record(run_dir: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _read_clock(record: dict[str, Any]) -> Clock:
+    clock = record["clock"]
+    start = datetime.fromisoformat(clock["start"])
+    return Clock(start, clock["step_s"], clock["steps"])
+
+
 def _create_tables(connection: psycopg.Connection) -> None:
-    connection.execute(_LOCK)
-    existing = connection.execute("SELECT to_regclass('gridlock.result')").fetchone()
-    connection.execute(_TABLES)
-    if existing == (None,) and _has_timescale(connection):
-        connection.execute(_HYPERTABLE)
+    """Create what is missing, in a transaction of its own.
+
+    Nothing is executed for what exists: even then CREATE INDEX IF NOT EXISTS waits for
+    everybody who is writing results.
+    """
+    with connection.transaction():
+        if None not in _existing(connection):
+            return
+        connection.execute(_CREATION_LOCK)
+        # Asked again, as another run may have created them in the meantime.
+        table, _ = _existing(connection)
+        connection.execute(_TABLES)
+        if table is None and _has_timescale(connection):
+            connection.execute(_HYPERTABLE)
+
+
+def _existing(connection: psycopg.Connection) -> tuple[str | None, str | None]:
+    """Return the names of the result table and its index, None for a missing one."""
+    row = connection.execute(_EXISTING).fetchone()
+    assert row is not None
+    return row[0], row[1]
 
 
 def _has_timescale(connection: psycopg.Connection) -> bool:
@@ -260,12 +354,29 @@ def _write_record(
     )
 
 
+def _own(connection: psycopg.Connection, run_dir: Path) -> None:
+    """Become the only one to write a run, for as long as the connection lasts."""
+    try:
+        with connection.transaction():
+            connection.execute(_RUN_LOCK_TIMEOUT)
+            connection.execute(_RUN_LOCK, (run_dir.name,))
+    except psycopg.errors.LockNotAvailable as error:
+        raise RunError(
+            f"Another connection is still writing {run_dir.name} into the results "
+            "database, probably its own `gridlock run`; export it when that has ended"
+        ) from error
+
+
 def _delete_results(connection: psycopg.Connection, run: str) -> None:
     connection.execute("DELETE FROM gridlock.result WHERE run = %s", (run,))
 
 
-def _copy(connection: psycopg.Connection, run: str, rows: Iterable[Row]) -> None:
+def _copy(connection: psycopg.Connection, run: str, rows: Iterable[Row]) -> int:
+    """Add rows of a run; return their number."""
     statement = "COPY gridlock.result (run, time, instance, quantity, value) FROM STDIN"
     with connection.cursor() as cursor, cursor.copy(statement) as copy:
+        count = 0
         for row in rows:
             copy.write_row((run, *row))
+            count += 1
+    return count

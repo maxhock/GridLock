@@ -29,7 +29,7 @@ class Battery(Model):
         self._step: PackStep
 
     def begin_step(self, step: int, time: datetime) -> Mapping[str, Value]:
-        """Announce the stored energy and the powers this step can deliver."""
+        """Announce the stored energy, the powers of this step and the rated ones."""
         if "state" not in self.context.outputs:
             return {}
         pack = self._pack
@@ -44,6 +44,8 @@ class Battery(Model):
                 "max_energy_wh": pack.energy_wh(high),
                 "max_charge_w": abs(pack.attempt(rated, duration).power_w),
                 "max_discharge_w": abs(pack.attempt(-rated, duration).power_w),
+                "rated_charge_w": rated,
+                "rated_discharge_w": rated,
                 "charge_efficiency": charge_efficiency,
                 "discharge_efficiency": discharge_efficiency,
             }

@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 import shutil
 import signal
 import sys
@@ -9,7 +10,7 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from gridlock.environments import Environments
+from gridlock.environments import Environments, PythonFinder
 from gridlock.errors import ExperimentError, RunError
 from gridlock.experiment import Experiment, load_experiment
 from gridlock.export import (
@@ -94,11 +95,32 @@ def _parser() -> argparse.ArgumentParser:
     summary.set_defaults(command=_summary)
 
     export = commands.add_parser(
-        "export", help=f"write completed runs into the database {DATABASE_URL}"
+        "export", help=f"write finished runs into the database {DATABASE_URL}"
     )
     export.add_argument("run_dirs", type=Path, nargs="+", metavar="RUN_DIR")
     export.set_defaults(command=_export)
     return parser
+
+
+def _say(text: object, end: str = "\n") -> None:
+    """Print, or go on silently once nobody reads any more, as after `| head`."""
+    try:
+        print(text, end=end, flush=True)
+    except OSError as error:
+        # Also takes what is still buffered, which Python writes when it ends.
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nowhere, sys.stdout.fileno())
+        os.close(nowhere)
+        if not isinstance(error, BrokenPipeError):
+            raise RunError(f"cannot print: {error}") from error
+
+
+def _tell(text: object, end: str = "\n") -> None:
+    """Print about a run, which must not depend on where its output goes."""
+    try:
+        _say(text, end)
+    except RunError as error:
+        log.warning("The run goes on, but %s", error)
 
 
 def _load(path: Path) -> Experiment:
@@ -112,7 +134,7 @@ def _run(args: argparse.Namespace) -> None:
         check_database(url)
     python_for = Environments()
     run_dir = create_run_dir(args.runs_dir, experiment.name)
-    print(f"Preparing {run_dir}")
+    _tell(f"Preparing {run_dir}")
     try:
         shutil.copyfile(experiment.path, run_dir / "experiment.yaml")
         plan = prepare_run(experiment, python_for, run_dir, CACHE)
@@ -121,7 +143,7 @@ def _run(args: argparse.Namespace) -> None:
         shutil.rmtree(run_dir)
         raise
     count = sum(len(process.instances) for process in plan.processes)
-    print(f"Running {count} instances in {len(plan.processes)} processes")
+    _tell(f"Running {count} instances in {len(plan.processes)} processes")
     record = RunRecord(run_dir, plan)
     live = LiveExport(run_dir, url) if url else None
     try:
@@ -143,11 +165,14 @@ def _run(args: argparse.Namespace) -> None:
             _finish_beside_an_error(live)
         raise
     record.finish("completed")
-    print("\n".join(summarize(run_dir)))
-    print(f"Results are in {run_dir}")
+    try:
+        if live:
+            live.finish()
+    finally:
+        _tell("\n".join(summarize(run_dir)))
+        _tell(f"Results are in {run_dir}")
     if live:
-        live.finish()
-        print(f"The results database has them as {run_dir.name}")
+        _tell(f"The results database has them as {run_dir.name}")
 
 
 def _finish_beside_an_error(live: LiveExport) -> None:
@@ -164,40 +189,46 @@ def _progress_printer() -> Progress:
 
     def show(done: int, total: int) -> None:
         nonlocal tenth
-        if sys.stdout.isatty():
-            print(f"\rstep {done}/{total}", end="\n" * (done == total), flush=True)
+        if sys.stdout and sys.stdout.isatty():
+            _tell(f"\rstep {done}/{total}", end="\n" * (done == total))
         elif done * 10 // total > tenth:
             tenth = done * 10 // total
-            print(f"step {done}/{total}", flush=True)
+            _tell(f"step {done}/{total}")
 
     return show
 
 
-def _prepare_only(path: Path) -> Plan:
+def _prepare_only(path: Path, python_for: PythonFinder) -> Plan:
     experiment = _load(path)
     with tempfile.TemporaryDirectory(prefix="gridlock-") as folder:
-        return prepare_run(experiment, Environments(), Path(folder), CACHE)
+        return prepare_run(experiment, python_for, Path(folder), CACHE)
 
 
 def _check(args: argparse.Namespace) -> None:
-    plan = _prepare_only(args.experiment)
+    python_for = Environments()
+    plan = _prepare_only(args.experiment, python_for)
+    # Afterwards the run needs no internet, which the nodes of a cluster often lack.
+    # SSH hosts have environments of their own, which the first run creates there.
+    if plan.experiment.machines.uses_here():
+        for manifest in plan.experiment.manifests().values():
+            python_for(manifest)
     count = sum(len(process.instances) for process in plan.processes)
-    print(f"{args.experiment} is valid: {count} instances")
+    _say(f"{args.experiment} is valid: {count} instances")
 
 
 def _plan(args: argparse.Namespace) -> None:
-    plan = _prepare_only(args.experiment)
+    plan = _prepare_only(args.experiment, Environments())
     clock = plan.experiment.clock
-    print(
+    _say(
         f"{plan.experiment.name}: {clock.start.isoformat()} to "
         f"{clock.time(clock.steps).isoformat()}, {clock.steps} steps of "
         f"{clock.step_s:g} s"
     )
     for root in plan.roots:
         _print_tree(root, 0)
-    print("Processes:")
+    _say("Processes:")
     for process in plan.processes:
-        print(f"  {process.name}: {len(process.instances)} instance(s)")
+        _say(f"  {process.name}: {len(process.instances)} instance(s)")
 
 
 def _print_tree(instance: Instance, depth: int) -> None:
@@ -209,7 +240,7 @@ def _print_tree(instance: Instance, depth: int) -> None:
         line += f", {instance.source.value}, {instance.net.buses} buses"
         if unclaimed := instance.unclaimed_loads():
             line += f", loads without a child (0 W): {ranges(unclaimed)}"
-    print(line)
+    _say(line)
     for child in instance.children:
         _print_tree(child, depth + 1)
 
@@ -221,16 +252,24 @@ def _simulators(_: argparse.Namespace) -> None:
             traits.append("site")
         if manifest.controllable:
             traits.append("controllable")
-        print(f"{type_} ({', '.join(traits)}, {manifest.engine})")
-        print(f"  {manifest.summary}")
+        _say(f"{type_} ({', '.join(traits)}, {manifest.engine})")
+        _say(f"  {manifest.summary}")
         if manifest.role == "grid":
-            print(f"    one of {', '.join(SOURCE_KEYS)}: where the net comes from")
+            _say(f"    one of {', '.join(SOURCE_KEYS)}: where the net comes from")
         for key, spec in manifest.config.items():
-            print(f"    {key}: {_describe(spec)}")
+            _say(f"    {key}: {_describe(spec)}")
         for group in manifest.one_of:
-            print(f"    exactly one of: {', '.join(group)}")
+            _say(f"    exactly one of: {', '.join(group)}")
         for key, others in manifest.requires.items():
-            print(f"    {key} also needs: {', '.join(others)}")
+            _say(f"    {key} also needs: {', '.join(others)}")
+        for key, by_choice in manifest.when.items():
+            for choice, rules in by_choice.items():
+                for other in rules.requires:
+                    _say(f"    {key} {choice} also needs: {other}")
+                for group in rules.one_of:
+                    _say(f"    {key} {choice} needs exactly one of: {', '.join(group)}")
+        for keys in manifest.order:
+            _say(f"    {' <= '.join(keys)}")
 
 
 def _describe(spec: Field) -> str:
@@ -268,7 +307,7 @@ def _sync(args: argparse.Namespace) -> None:
         )
     python_for = Environments()
     for type_ in args.types or manifests:
-        print(f"{type_}: {python_for(manifests[type_])}")
+        _say(f"{type_}: {python_for(manifests[type_])}")
 
 
 def _infdb(args: argparse.Namespace) -> None:
@@ -280,17 +319,17 @@ def _infdb(args: argparse.Namespace) -> None:
         raise RunError(str(error)) from error
     if not grids:
         raise RunError(f"InfDB has no grids for postcode {args.plz}")
-    print("version     created     kcid  bcid  transformer  buildings")
+    _say("version     created     kcid  bcid  transformer  buildings")
     for grid in grids:
         kva = "?" if grid.transformer_kva is None else grid.transformer_kva
-        print(
+        _say(
             f"{grid.version:<10}  {grid.created:%Y-%m-%d}  {grid.kcid:>4}  "
             f"{grid.bcid:>4}  {kva:>7} kVA  {grid.buildings:>9}"
         )
 
 
 def _summary(args: argparse.Namespace) -> None:
-    print("\n".join(summarize(args.run_dir)))
+    _say("\n".join(summarize(args.run_dir)))
 
 
 def _export(args: argparse.Namespace) -> None:
@@ -298,4 +337,4 @@ def _export(args: argparse.Namespace) -> None:
     if not url:
         raise RunError(f"set {DATABASE_URL} in the environment or in {ROOT / '.env'}")
     for run_dir in args.run_dirs:
-        print(f"{run_dir.resolve().name}: {export_run(run_dir, url)} rows")
+        _say(f"{run_dir.resolve().name}: {export_run(run_dir, url)} rows")

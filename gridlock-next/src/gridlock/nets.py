@@ -1,6 +1,7 @@
 """Nets: where each grid's net comes from, and what its loads look like."""
 
 import json
+import logging
 import subprocess
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
@@ -18,6 +19,8 @@ if TYPE_CHECKING:
     from gridlock.infdb import InfdbGrid, LoadInfo
 
 _LOG_TAIL = 30
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -213,7 +216,22 @@ def _call_prepare(
         raise ExperimentError(
             [f"simulator '{manifest.type}' could not prepare the nets:\n{tail}"]
         )
+    _pass_on_warnings(manifest, sources, result.stdout)
     return json.loads(response.read_text(encoding="utf-8"))["nets"]
+
+
+def _pass_on_warnings(
+    manifest: Manifest, sources: Mapping[str, NetSource], output: str
+) -> None:
+    """Log the warnings of `prepare`, each with the net named before it."""
+    about = f"simulator '{manifest.type}'"
+    for line in output.splitlines():
+        level, _, text = line.partition(" ")
+        id_ = text.removeprefix("preparing ")
+        if level == "INFO" and id_ in sources:
+            about = sources[id_].value
+        elif level == "WARNING":
+            log.warning("%s: %s", about, text)
 
 
 def _source(node: Node) -> Source:

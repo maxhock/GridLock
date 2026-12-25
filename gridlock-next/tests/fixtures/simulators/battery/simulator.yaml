@@ -7,3 +7,7 @@ observable: true
 controllable: true
 config:
   capacity: {kind: quantity, unit: Wh, required: true, min: 0}
+  floor: {kind: number, min: 0, default: 0.1}
+  level: {kind: number, default: 0.5}
+  ceiling: {kind: number}
+order: [[floor, level, ceiling]]

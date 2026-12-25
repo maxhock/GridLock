@@ -8,6 +8,7 @@ This folder is a new implementation, independent of the code in the rest of the 
 ## Quick start
 
 Needs [uv](https://docs.astral.sh/uv/) and nothing else: no Docker, no database, no Python installation.
+Tested on Linux; Windows and macOS are untested.
 
 ```bash
 cd gridlock-next
@@ -15,18 +16,21 @@ uv run gridlock run experiments/local-grid.yaml
 ```
 
 The first run downloads the simulators it uses; after that a day with 13 homes takes about ten seconds.
-The results are in `runs/<name>_<time>/results.parquet`, with the columns `time`, `instance`, `quantity`, `value`:
+The results are in `results.parquet` in the run's folder, with the columns `time`, `instance`, `quantity`, `value`.
+To plot them, start Python with `uv run --with matplotlib python`:
 
 ```python
+import matplotlib.pyplot as plt
 import pandas as pd
 results = pd.read_parquet("runs/local-grid_.../results.parquet")
 results.query("quantity == 'p_w'").pivot(index="time", columns="instance", values="value").plot()
+plt.show()
 ```
 
 | Command | What it does |
 |---|---|
 | `gridlock run EXPERIMENT` | simulate; `--timeout S` gives up after S seconds |
-| `gridlock check EXPERIMENT` | list every problem without running |
+| `gridlock check EXPERIMENT` | list every problem the core can find without running, and create the environments a run needs |
 | `gridlock plan EXPERIMENT` | show the instances and processes an experiment expands to |
 | `gridlock simulators` | every simulator with every config key, its unit and default |
 | `gridlock sync [TYPE...]` | create the simulators' environments now, for example before going offline |
@@ -86,7 +90,13 @@ federation:
 | [`hems`](simulators/hems) | CVXPY and HiGHS | model-predictive or rule-based energy management |
 
 Each is a folder in `simulators/` with its own Python version, dependencies and lock file.
-To add one, write a folder with a `simulator.yaml` and a model class; no other code changes. [docs/architecture.md](docs/architecture.md) has the contract.
+To add one, copy the folder of a similar simulator, for example [`battery`](simulators/battery), and change:
+
+1. `simulator.yaml`: the type, what it needs and offers.
+2. `src/`: the model class.
+3. `pyproject.toml`: its name and libraries. Keep the `gridlock-sdk` source. Then run `uv lock` in the folder.
+
+`gridlock simulators` shows it at once; no other code changes. [docs/architecture.md](docs/architecture.md) has the contract.
 
 ## Several machines and a results database
 

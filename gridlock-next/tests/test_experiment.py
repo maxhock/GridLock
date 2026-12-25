@@ -1,12 +1,18 @@
 """Every rule of the experiment file that needs no net, with its message."""
 
 from datetime import datetime
+from pathlib import Path
 
 import pytest
+import yaml
 from toys import battery, ems, grid, home
 
 from gridlock.errors import ExperimentError
+from gridlock.experiment import load_experiment
+from gridlock.manifests import load_manifests
 from gridlock.strict_yaml import read_yaml
+
+ROOT = Path(__file__).parents[1]
 
 
 def test_a_valid_experiment_is_read_in_the_units_of_the_manifest(workshop):
@@ -101,7 +107,11 @@ def test_all_problems_are_reported_at_once_with_their_paths(workshop):
             {"start": "2023-01-01T00:00:00+01:00"},
             "start: '2023-01-01T00:00:00+01:00' must not have a UTC offset",
         ),
+        ({"duration": "12 month"}, "duration: '12 month' has no fixed length"),
+        ({"duration": "1 yr"}, "duration: '1 yr' has no fixed length; give days"),
+        ({"duration": "2 century"}, "duration: '2 century' has no fixed length"),
         ({"data": "nowhere"}, "nowhere does not exist"),
+        ({"data": "n" * 300}, "nnn does not exist"),
         ({"convergence": {"rounds": 1}}, "convergence.rounds: unknown key"),
         ({"convergence": {"power_tolerance": 1}}, "power_tolerance: '1' needs a unit"),
         ({"convergence": {"max_rounds": 1}}, "max_rounds: must be a whole number"),
@@ -162,6 +172,39 @@ HOME = home(placement=1)
         (
             grid(home(battery(), ems("battery"), ems("battery", id="b"), placement=1)),
             "lv/home/b: controls 'battery', which 'ems' controls already",
+        ),
+        (
+            grid(
+                home(
+                    home(battery(), id="annex"),
+                    battery(),
+                    ems("battery"),
+                    placement=1,
+                )
+            ),
+            "lv/home/annex: has nodes below it, which the controller 'ems' cannot see",
+        ),
+        (
+            grid(home(battery(), ems("battery", strategy="save"), placement=1)),
+            "lv/home/ems: config.strategy 'save': also needs fee",
+        ),
+        (
+            grid(home(battery(), ems("battery", strategy="save"), placement=1)),
+            "config.strategy 'save': give exactly one of price, flat_price; 0 are",
+        ),
+        (
+            grid(battery(placement=1, config={"capacity": "1 Wh", "level": 0.02})),
+            "lv/battery: config: needs floor <= level, but has floor 0.1, level 0.02",
+        ),
+        (
+            grid(
+                battery(
+                    placement=1,
+                    config={"capacity": "1 Wh", "floor": 0.8, "ceiling": 0.7},
+                )
+            ),
+            "needs floor <= level <= ceiling, but has floor 0.8, level 0.5, "
+            "ceiling 0.7",
         ),
         (
             grid(home(battery(), ems("battery", horizon="90min"), placement=1)),
@@ -225,6 +268,66 @@ def test_config_rules(workshop, config, message):
     assert message in "\n".join(problems)
 
 
+def test_a_nested_home_without_children_is_seen_by_the_controller(workshop):
+    root = workshop.load(
+        grid(home(home(id="annex"), battery(), ems("battery"), placement=1))
+    ).root
+    assert root.children[0].children[0].forecast_steps == 2
+
+
+def test_a_choice_that_does_not_look_ahead_needs_no_horizon(workshop):
+    # A default of 2 h does not fit into steps of 50 min, and the CSV ends with the run.
+    workshop.file("p.csv", "time,power_w\n0,1\n6000,2\n")
+    root = workshop.load(
+        grid(
+            home(
+                battery(),
+                ems("battery", strategy="follow"),
+                power=None,
+                placement=1,
+                config={"profile": "p.csv"},
+            )
+        ),
+        step="50min",
+        duration="200min",
+    ).root
+    site = root.children[0]
+    assert site.children[1].config["horizon"] == 1
+    assert [n.forecast_steps for n in (site, *site.children)] == [1, 1, 1]
+
+
+def test_the_rules_of_a_choice_are_met(workshop):
+    config = {"strategy": "save", "fee": 1, "flat_price": 2}
+    workshop.load(grid(home(battery(), ems("battery", **config), placement=1)))
+
+
+@pytest.mark.parametrize(
+    "text", ["3500 kWh (net", "5 W/0", "5 W**", "5 {}", "5 $", "5 W 'a"]
+)
+def test_a_malformed_quantity_is_a_problem_like_any_other(workshop, text):
+    problems = workshop.problems(grid(home(placement=1, power=text), extra=1))
+    assert len(problems) == 2
+    assert f"lv/home: config.power: '{text}' has an unknown unit" in problems[1]
+
+
+@pytest.mark.parametrize(
+    ("profile", "message"),
+    [
+        ({1: "a", "file": "p.csv"}, "takes file, columns and align, not ['1', 'file']"),
+        (
+            {"file": "p.csv", "columns": {1: "a", "x": "b"}},
+            "has no column ['1', 'x']",
+        ),
+        ("n" * 300 + ".csv", "nnn.csv does not exist"),
+    ],
+)
+def test_a_malformed_series_is_a_problem_like_any_other(workshop, profile, message):
+    workshop.file("p.csv", "time,power_w\n0,1\n3600,2\n")
+    config = {"profile": profile}
+    problems = workshop.problems(grid(home(power=None, placement=1, config=config)))
+    assert message in "\n".join(problems)
+
+
 def test_a_missing_required_key_is_reported(workshop):
     problems = workshop.problems(grid(battery(placement=1, config={})))
     assert problems == ["lv/battery: config.capacity: missing"]
@@ -250,6 +353,10 @@ def test_a_missing_required_key_is_reported(workshop):
         (
             grid(file=None, config={"infdb": {"kcid": 1}}),
             "is not a mapping with plz, kcid, bcid",
+        ),
+        (
+            grid(file=None, config={"infdb": {"plz": 1, "version": 1.10}}),
+            "config.infdb: version 1.1 must be in quotes, because 1.10 is read as 1.1",
         ),
         (
             grid(grid(id="sub", placement="files"), placement=1),
@@ -295,3 +402,104 @@ def test_yaml_is_read_without_surprises(tmp_path):
     path.write_text("a: 1\nb:\n  c: 1\n  c: 2\n")
     with pytest.raises(ExperimentError, match=r"key 'c' appears twice \(line 4\)"):
         read_yaml(path)
+
+
+def test_a_whole_version_number_needs_no_quotes(workshop):
+    root = workshop.load(
+        grid(file=None, config={"infdb": {"plz": 1, "version": 2}})
+    ).root
+    assert root.source.value[0].version == "2"
+
+
+def test_merge_keys_work_as_in_plain_yaml(tmp_path):
+    path = tmp_path / "a.yaml"
+    text = """
+first: &a {id: h, placement: 1}
+second: {<<: *a, id: k}
+deep: {er: {list: [&b {<<: *a, id: x}, {<<: [*b, *a], placement: 3}]}}
+last: {<<: *b, id: m}
+"""
+    path.write_text(text)
+    assert read_yaml(path) == yaml.safe_load(text)
+    assert read_yaml(path)["last"] == {"id": "m", "placement": 1}
+    for broken in ("a: {<<: *a, id: 1, id: 2}", "a: {<<: *a, <<: *a}"):
+        path.write_text("x: &a {id: h}\n" + broken)
+        with pytest.raises(ExperimentError, match=r"appears twice \(line 2\)"):
+            read_yaml(path)
+
+
+@pytest.mark.parametrize("value", ["{{energy}}", "{[1, 2]: 3}"])
+def test_an_unfilled_placeholder_is_a_readable_error(tmp_path, value):
+    path = tmp_path / "a.yaml"
+    path.write_text(f"a: 1\nb: {value}\n")
+    with pytest.raises(ExperimentError, match=r"cannot be a key \(line 2\)"):
+        read_yaml(path)
+
+
+def load_shipped(tmp_path, battery, hems, top="duration: 24h\nstep: 1h"):
+    """Check a home that uses the real simulators' manifests."""
+    path = tmp_path / "experiment.yaml"
+    path.write_text(f"""
+name: shipped
+{top}
+federation:
+  id: street
+  type: grid
+  config: {{file: grids/lv_rural_20kv.json}}
+  children:
+    - id: home
+      type: load
+      placement: 0
+      config: {{profile: households/family_2023.csv}}
+      children:
+        - id: battery
+          type: battery
+          config: {{capacity: 8 kWh, power: 4 kW, {battery}}}
+        - id: hems
+          type: hems
+          config: {{controls: [battery], {hems}}}
+""")
+    return load_experiment(path, load_manifests(ROOT / "simulators"), ROOT / "data")
+
+
+def test_what_the_shipped_models_refuse_is_found_before_a_run(tmp_path):
+    with pytest.raises(ExperimentError) as caught:
+        load_shipped(tmp_path, "initial_soc: 0.02", "max_import: 5 kW")
+    assert caught.value.problems == [
+        "street/home/battery: config: needs min_soc <= initial_soc <= max_soc, "
+        "but has min_soc 0.1, initial_soc 0.02, max_soc 1",
+        "street/home/hems: config.strategy 'mpc': also needs export_price_eur_per_kwh",
+        "street/home/hems: config.strategy 'mpc': give exactly one of tariff, "
+        "import_price_eur_per_kwh; 0 are given",
+    ]
+
+
+@pytest.mark.parametrize(
+    "top", ["duration: 365 days\nstep: 15min", "duration: 50h\nstep: 50min"]
+)
+def test_self_consumption_runs_to_the_last_row_of_a_profile(tmp_path, top):
+    root = load_shipped(tmp_path, "", "strategy: self_consumption", top).root
+    assert root.children[0].forecast_steps == 1
+
+
+def test_an_unused_horizon_must_still_be_a_duration(tmp_path):
+    load_shipped(tmp_path, "", "strategy: self_consumption, horizon: 90min")
+    with pytest.raises(ExperimentError, match="bananas"):
+        load_shipped(tmp_path, "", "strategy: self_consumption, horizon: 5 bananas")
+
+
+@pytest.mark.parametrize("name", ["a\0b", "n" * 300])
+def test_a_folder_no_file_system_accepts_is_a_problem(workshop, name):
+    folder = grid(placement="files", config={"folder": name}, id="lower")
+    with pytest.raises(ExperimentError, match=r"directory .* does not exist"):
+        workshop.load(grid(folder))
+    with pytest.raises(ExperimentError, match="data: directory"):
+        workshop.load(grid(), data=name)
+
+
+def test_mpc_needs_one_step_less_than_its_horizon_beyond_the_run(tmp_path):
+    prices = "import_price_eur_per_kwh: 0.3, export_price_eur_per_kwh: 0.08"
+    ends = "start: 2023-12-30\nstep: 1h\nduration: "
+    load_shipped(tmp_path, "", prices, ends + "25h")
+    with pytest.raises(ExperimentError, match="23 step"):
+        load_shipped(tmp_path, "", prices, ends + "26h")

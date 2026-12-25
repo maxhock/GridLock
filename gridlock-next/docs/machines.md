@@ -18,10 +18,10 @@ Every exchange inside a step now crosses the network, typically five to ten time
 machines: slurm
 ```
 
-Prepare on the login node, where there is internet access, then submit:
+Prepare on the login node, where there is internet access, then submit. If the compute nodes cannot reach InfDB, give its grids a `version`; without one, every run asks the database for the newest.
 
 ```bash
-uv run gridlock check experiments/big.yaml     # downloads environments and InfDB data
+uv run gridlock check experiments/big.yaml     # creates the environments, fetches InfDB data
 sbatch job.sh
 ```
 
@@ -48,7 +48,8 @@ machines:
 
 - `ssh sim1` must work without a password. Keys, users and jump hosts come from `~/.ssh/config`.
 - A host needs Linux or macOS, [uv](https://docs.astral.sh/uv/), and internet access the first time it runs a simulator. No disk is shared.
-- GridLock copies the simulators and the run's inputs to `~/.gridlock` on the host (`directory` changes that). The inputs are removed after the run; the simulators in `~/.gridlock/code` stay for the next one and may be deleted at any time.
+- The shell there must print nothing when it starts for a command, so keep `~/.bashrc` silent for non-interactive shells.
+- GridLock copies the simulators and the run's inputs to `~/.gridlock` on the host (`directory`, a path like `~/folder` or `/disk/folder`, changes that). The inputs are removed after the run; the simulators in `~/.gridlock/code` stay for the next one and may be deleted at any time.
 
 ## Network
 
@@ -57,7 +58,7 @@ HELICS connects the machines directly, in both directions, not through the SSH c
 - the core listens on two TCP ports, each process on one more. `ports` sets the range they are taken from; a run needs two plus the number of processes. Without it they are anywhere in 12000-31999.
 - `address` is the core's IPv4 address as the machines see it. GridLock finds it by itself, unless there is address translation or a jump host in between.
 
-Before a run starts, every machine is tested in both directions, and the error names the ports to open.
+Before a run starts, every machine is tested in both directions with every port of the run. The error names a port that is taken, or the ports to open.
 **HELICS neither encrypts nor checks who connects. Use it only in a network you trust.** Runs on one computer listen on that computer only.
 
 ## When something fails

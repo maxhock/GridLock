@@ -33,3 +33,9 @@ config:
     unit: W
     min: 0
     help: draw from the grid that mpc exceeds only when the storages cannot prevent it
+when:
+  strategy:
+    mpc:
+      requires: [export_price_eur_per_kwh]
+      one_of: [[tariff, import_price_eur_per_kwh]]
+    self_consumption: {one_step: true}

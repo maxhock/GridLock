@@ -71,7 +71,8 @@ def test_unclaimed_loads_are_reported(workshop):
         (grid(file="none.json"), "none.json has no slack"),
         (
             grid(file=None, config={"network": "nope"}),
-            "simulator 'toy-grid' could not prepare the nets:\nno network called nope",
+            "simulator 'toy-grid' could not prepare the nets:\n"
+            "INFO preparing toy-grid-0-nope\nno network called nope",
         ),
     ],
 )
@@ -82,6 +83,14 @@ def test_rules_that_need_the_net(workshop, root, message):
     problems = workshop.problems(root, stage="plan")
     assert len(problems) == 1
     assert message in problems[0]
+
+
+def test_warnings_of_prepare_name_the_net(workshop, caplog):
+    path = workshop.file("own.json", net([1], slacks=[0.4]) | {"own_power": True})
+    workshop.plan(grid(grid(id="sub", placement=1, file="own.json")))
+    assert [r.message for r in caplog.records if r.levelname == "WARNING"] == [
+        f"{path}: own power removed"
+    ]
 
 
 def three_levels(workshop):
@@ -177,7 +186,7 @@ def test_wiring_of_a_site_with_a_controller(workshop):
     price = (
         (workshop.folder / "run" / controller["series"]["price"]).read_text().split()
     )
-    assert len(price) == 1 + 4 + 3
+    assert len(price) == 1 + 4 + 2
     controlled, _ = spec_of(plan, "lv/home_1/a")
     assert controlled["inputs"]["setpoint_w"]["wait"] is True
     free, _ = spec_of(plan, "lv/home_1/b")
@@ -364,9 +373,9 @@ def test_demand_series_are_converted_and_cover_the_forecast(workshop, fake_infdb
     path = spec_of(plan, "lv_80331_1_1/home_1")[0]["series"]["profile"]
     assert (workshop.folder / "run" / path).read_text().split() == [
         # InfDB's times are UTC, the run's an hour ahead.
-        *("power_w,gain", *["1000.0,1.0"] * 2, *["2000.0,1.0"] * 4)
+        *("power_w,gain", *["1000.0,1.0"] * 2, *["2000.0,1.0"] * 3)
     ]
-    assert ("heat", [1], 23, 5) in fake_infdb.calls
+    assert ("heat", [1], 23, 4) in fake_infdb.calls
 
 
 def test_infdb_errors_name_the_grid(workshop, fake_infdb):

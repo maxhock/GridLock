@@ -138,7 +138,8 @@ class _Program:
     ) -> None:
         """Set the uncontrolled load and the most the home should draw."""
         # A finite stand-in for "no limit": more than this cannot be drawn.
-        possible_w = np.maximum(net_load_w, 0.0) + sum(s.max_charge_w for s in storages)
+        charge_w = sum(s.rated_charge_w for s in storages)
+        possible_w = np.maximum(net_load_w, 0.0) + charge_w
         self.net_load.value = net_load_w / W_PER_KW
         self.max_import.value = np.minimum(possible_w, limit_w) / W_PER_KW
 
@@ -156,11 +157,13 @@ class _Program:
         self.min_energy.value = lowest_wh / W_PER_KW
         self.max_energy.value = highest_wh / W_PER_KW
 
-        max_charge_w = column([s.max_charge_w for s in storages])
-        max_discharge_w = column([s.max_discharge_w for s in storages])
-        every_step = np.ones(self.charge.shape)
-        self.max_charge.value = max_charge_w / W_PER_KW * every_step
-        self.max_discharge.value = max_discharge_w / W_PER_KW * every_step
+        steps = self.charge.shape[1]
+        self.max_charge.value = _power_limits_kw(
+            [(s.max_charge_w, s.rated_charge_w) for s in storages], steps
+        )
+        self.max_discharge.value = _power_limits_kw(
+            [(s.max_discharge_w, s.rated_discharge_w) for s in storages], steps
+        )
         charge_efficiency = column([s.charge_efficiency for s in storages])
         discharge_efficiency = column([s.discharge_efficiency for s in storages])
         self.stored_kwh_per_kw.value = step_h * charge_efficiency
@@ -192,3 +195,15 @@ class _Program:
         if self.problem.status != cp.OPTIMAL:
             raise RuntimeError(f"HiGHS found no optimal plan: {self.problem.status}")
         return self.charge.value * W_PER_KW, self.discharge.value * W_PER_KW
+
+
+def _power_limits_kw(limits_w: Sequence[tuple[float, float]], steps: int) -> Array:
+    """Return the limit per storage and step from its (present, rated) power.
+
+    The present limit counts for the first step only. An empty storage cannot discharge
+    now, and planned as if it never could, it would never be charged for a coming peak.
+    """
+    present, rated = np.array(limits_w).T
+    limits = np.tile(rated[:, np.newaxis], steps)
+    limits[:, 0] = present
+    return limits / W_PER_KW

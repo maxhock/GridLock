@@ -67,6 +67,8 @@ def test_state_message_follows_the_contract():
         "max_energy_wh",
         "max_charge_w",
         "max_discharge_w",
+        "rated_charge_w",
+        "rated_discharge_w",
         "charge_efficiency",
         "discharge_efficiency",
     }

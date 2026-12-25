@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
@@ -63,6 +64,15 @@ def test_reused_offline_for_the_same_window_only(
     longer = Window(WINDOW.start, WINDOW.end + timedelta(hours=1))
     with pytest.raises(InfdbError, match="server is down"):
         fetch_demand(grid, loads, HEAT, longer, tmp_path)
+
+
+def test_a_grid_generated_again_has_its_own_series(
+    series, grid, loads, tmp_path, offline
+):
+    fetch_demand(grid, loads, HEAT, WINDOW, tmp_path)
+    offline()
+    with pytest.raises(InfdbError, match="server is down"):
+        fetch_demand(replace(grid, stamp="new"), loads, HEAT, WINDOW, tmp_path)
 
 
 def test_window_up_to_the_last_value(series, grid, loads, tmp_path):

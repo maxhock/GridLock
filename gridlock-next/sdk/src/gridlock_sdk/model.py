@@ -33,8 +33,8 @@ class Context:
     """Everything an instance is told about itself.
 
     `config` holds the validated experiment values in the units of the manifest.
-    `series` maps a series field to its columns, one value per step, continuing
-    `forecast_steps` steps past the end of the run.
+    `forecast_steps` is how many steps a forecast has, the current one included.
+    `series` maps a series field to its columns, which have `series_steps` values.
     """
 
     name: str
@@ -44,6 +44,11 @@ class Context:
     series: Mapping[str, Mapping[str, Sequence[float]]] = field(default_factory=dict)
     inputs: frozenset[str] = frozenset()
     outputs: frozenset[str] = frozenset()
+
+    @property
+    def series_steps(self) -> int:
+        """Return the steps of the run plus those only its last forecast reaches."""
+        return self.clock.steps + max(self.forecast_steps - 1, 0)
 
     @property
     def log(self) -> logging.Logger:

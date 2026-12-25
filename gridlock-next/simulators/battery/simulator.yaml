@@ -21,3 +21,4 @@ config:
     {kind: quantity, unit: dimensionless, default: 0.1, min: 0, max: 1, help: the battery stops discharging here}
   max_soc:
     {kind: quantity, unit: dimensionless, default: 1.0, min: 0, max: 1, help: the battery stops charging here}
+order: [[min_soc, initial_soc, max_soc]]

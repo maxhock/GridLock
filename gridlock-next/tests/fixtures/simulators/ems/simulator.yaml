@@ -9,3 +9,10 @@ config:
   price:
     kind: series
     columns: {price: {unit: dimensionless, required: true}}
+  flat_price: {kind: number}
+  fee: {kind: number}
+  strategy: {kind: choice, choices: [plan, save, follow], default: plan}
+when:
+  strategy:
+    save: {requires: [fee], one_of: [[price, flat_price]]}
+    follow: {one_step: true}

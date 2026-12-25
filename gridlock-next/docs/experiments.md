@@ -7,7 +7,7 @@ An experiment is one YAML file. `gridlock check FILE` lists every problem in it,
 | Key | | Meaning |
 |---|---|---|
 | `name` | required | letters, digits, `_` and `-`; run directories start with it |
-| `start` | | `"2023-05-15T00:00"`; default 2023-01-01. The clock is German standard time, UTC+1 without daylight saving |
+| `start` | | `"2023-05-15T00:00"`; default 2023-01-01. The clock is German standard time, UTC+1 without daylight saving. Standard load profiles, which follow legal time, are shifted in summer |
 | `duration` or `end` | one of them | a length such as `24h`, or a time |
 | `step` | required | for example `15min`; at least 1 s |
 | `federation` | required | the tree of nodes, a grid at the top |
@@ -31,7 +31,7 @@ Quantities need a unit: `5 kWh`, `4 kW`, `48.14 degree`. Any unit of the right d
 What may sit where:
 
 - Below a grid: other grids, and devices.
-- Below a home (`load`, `house`, `dwelling`): devices and energy management. They share the home's grid connection.
+- Below a home (`load`, `house`, `dwelling`): devices and energy management. They share the home's grid connection. A home with a `hems` cannot contain another home with children of its own, which the `hems` would not see.
 - Energy management (`hems`) belongs into a home. It sees the forecasts of everything there and commands the storages in `controls`.
 
 ### Placement
@@ -80,17 +80,19 @@ profile: {file: week.csv, align: start}              # let the first row fall on
 ```
 
 A value holds from its time until the next one; a step gets the mean over its length.
-A file must cover the whole run, and the horizon of a HEMS in the same home on top. Otherwise the experiment is refused, with both time windows in the message.
+A file must cover the whole run. With a HEMS that plans ahead (`mpc`) in the same home, it must also cover the horizon of the last step: 23 h more for 24 h in hourly steps. Otherwise the experiment is refused, with both time windows in the message.
 
 ## InfDB
 
-Access is configured in the environment or in `.env`, see [`.env.example`](../.env.example). Downloads are cached in `cache/infdb/`; delete it to fetch again.
+Access is configured in the environment or in `.env`, see [`.env.example`](../.env.example). Downloads are cached in `cache/infdb/`.
+Without a `version`, every run asks the database for the newest one and fetches again what has changed. With a `version` (in quotes), a run works from the cache without the database, and is not checked against it; delete the cache to fetch again.
 
 ```yaml
 type: grid
 config:
   infdb: {plz: 91359, kcid: 1, bcid: 4}     # one grid
   # infdb: {plz: 91359}                     # every grid of the postcode, each a root of its own
+  # infdb: [{plz: 91359, kcid: 1, bcid: 4}, {plz: 91359, kcid: 1, bcid: 5}]   # several
   # version: "1"                            # default: the newest
 children:
   - id: building
@@ -123,7 +125,11 @@ This was tested against a PostgreSQL server with InfDB's tables, not against a r
 | `config.location` | `config.infdb` |
 | `placement: filename` | `placement: files` |
 | `time_step`, seconds | `step`, a duration |
+| `end_time` and `duration` | `start` and `duration`, or `start` and `end` |
+| CSV column `timestamp` | `time`; for Unix seconds also `align: start` |
+| CSV columns `base_load`, `reactive_power` | `power_w`, `reactive_power_var`, or `columns: {power_w: base_load}` |
 | PV and battery inside the house simulator | simulators of their own |
 | containers, MongoDB | processes, files in the run directory |
 
+Old nets work, also those `tools/make_lv_variant.py` of the old software has moved to another voltage.
 Old experiment files do not run unchanged; the config keys of the simulators differ as well.

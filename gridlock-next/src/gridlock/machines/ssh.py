@@ -6,6 +6,7 @@ Nothing has to be installed on a host but `uv`; no disk is shared with it.
 import gzip
 import hashlib
 import io
+import ipaddress
 import shlex
 import subprocess
 import tarfile
@@ -41,12 +42,30 @@ class SshHost(Machine):
         script = (
             f"mkdir -p {_q(directory)}/runs {_q(directory)}/code; cd {_q(directory)}"
         )
-        output = self._call(f'{script}; pwd -P; echo "$SSH_CONNECTION"').split("\n")
-        self._base = output[0]
-        # The address this connection comes from is how the host sees us.
-        self.core_address = address or output[1].split()[0]
+        reply = self._call(f'{script}; pwd -P; echo "$SSH_CONNECTION"').split("\n")
+        if len(reply) != 3 or not reply[0].startswith("/"):
+            # Skipping the text here is no way out: it would be in every result too.
+            raise RunError(
+                f"SSH host {host}: its shell prints text when a command starts "
+                f"({reply[0]!r}); make its start-up file, e.g. ~/.bashrc, silent for "
+                "non-interactive shells"
+            )
+        self._base = reply[0]
+        self.core_address = address or self._origin(reply[1])
         self._run: str | None = None
         self._folders: dict[str, str] = {}
+
+    def _origin(self, connection: str) -> str:
+        """Return the address the SSH connection comes from: how the host sees us."""
+        address = connection.partition(" ")[0]
+        try:
+            ipaddress.ip_address(address)
+        except ValueError:
+            raise RunError(
+                f"SSH host {self.name} does not tell where the connection comes from "
+                f"({connection!r}); set machines.address"
+            ) from None
+        return address
 
     def install(self, manifests: Sequence[Manifest], run_dir: Path) -> None:
         """Send simulators the host does not have yet, and the run's inputs."""
@@ -135,7 +154,7 @@ class SshHost(Machine):
         if result.returncode:
             reason = result.stderr.decode(errors="replace").strip()
             raise RunError(f"SSH host {self.name}: {reason or 'the connection failed'}")
-        return result.stdout.decode()
+        return result.stdout.decode(errors="replace")
 
 
 _q = shlex.quote

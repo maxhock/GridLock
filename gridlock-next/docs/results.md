@@ -1,6 +1,6 @@
 # Results
 
-Every run has a directory `runs/<name>_<time>/`:
+Every run has a directory `runs/<name>_<time>_<random>/`:
 
 | File | Content |
 |---|---|
@@ -28,14 +28,15 @@ An empty value turns it off for one run: `GRIDLOCK_DATABASE_URL= gridlock run ..
 ```sql
 SELECT * FROM gridlock.run;                       -- one row per run: status, experiment, run.json
 SELECT time, value FROM gridlock.result
-WHERE run = 'homes_20260115_101500' AND instance = 'street' AND quantity = 'p_w' ORDER BY time;
+WHERE run = 'homes_20260115_101500_3fa2c1' AND instance = 'street' AND quantity = 'p_w' ORDER BY time;
 ```
 
 `time` is the simulated time, without a time zone. In Grafana set the dashboard's time range to the simulated days.
 
-- The database cannot slow down or break a run. If it is not reachable at the start, the run does not start; if it goes away later, streaming waits and starts the run's rows over once it is back.
-- When a run ends, `gridlock` sends the rest. If that fails, the command fails with an error, the files are complete, and `gridlock export RUN_DIR` repeats it.
-- Failed and aborted runs keep the rows they had. Filter with `gridlock.run.status = 'completed'`.
-- Exporting a run again replaces it.
+- The database cannot slow down or break the simulation. If it is not reachable at the start, the run does not start; if it goes away later, streaming waits and starts the run's rows over once it is back.
+- When a run ends, `gridlock` sends the rest. If the database makes no progress for a minute, the command fails with an error. The files are complete then, and `gridlock export RUN_DIR` repeats the export.
+- The random end of the name keeps runs of several computers apart.
+- Failed and aborted runs keep the rows they had, and `gridlock export` works for them too. `gridlock.run.status` is `completed` only once all rows are there, so filter with it.
+- Exporting a run again replaces it. While its own `gridlock run` is still sending, the export is refused.
 
 Measured with 1000 homes (4101 simulated instances, 523,320 rows, one minute): no difference in run time.

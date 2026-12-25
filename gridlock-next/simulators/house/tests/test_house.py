@@ -40,7 +40,7 @@ def context(
     gains=0.0,
     **config,
 ):
-    rows = steps + forecast_steps
+    rows = steps + max(forecast_steps - 1, 0)
 
     def column(value):
         return np.broadcast_to(value, rows).tolist()
@@ -294,7 +294,7 @@ def test_every_parameter_changes_the_result():
 
 
 def test_forecast_is_what_happens():
-    temp = 5.0 + 5.0 * np.sin(np.arange(24 + 12))
+    temp = 5.0 + 5.0 * np.sin(np.arange(24 + 12 - 1))
     results = simulate(House, context(forecast_steps=12, temp=temp))
     drawn = [r.outputs["p_w"] for r in results]
     for step, result in enumerate(results):

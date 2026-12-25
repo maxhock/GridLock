@@ -76,7 +76,8 @@ def _file_name(
     settings: Settings, grid: InfdbGrid, name: str, window: Window, key: LoadKey
 ) -> str:
     return files.digest(
-        *(*settings.identity, settings.timeseries_schema, grid.version, grid.name),
+        *(*settings.identity, settings.timeseries_schema),
+        *(grid.version, grid.name, grid.stamp),
         *(key.vertex, key.category, name),
         *(window.start.isoformat(), window.end.isoformat()),
     )

@@ -37,19 +37,19 @@ With HELICS' default time coordination, waiting processes keep exchanging reques
 
 **Decision.** A `simulator.yaml` says what a simulator is, needs and offers; the core derives all wiring from roles.
 
-**Why.** Adding a simulator changes no core code, and an experiment can be checked completely, with all problems at once, before anything starts.
+**Why.** Adding a simulator changes no core code, and an experiment can be checked with all problems at once before anything starts, except for what only a model can judge.
 
 ### D6: The run's clock is UTC+1
 
 **Decision.** Times are German standard time without daylight saving. CSV files are taken as they are; InfDB series, stored in UTC, are shifted.
 
-**Why.** Metering and standard load profiles in Germany count this way, and a day always has 96 quarter hours. A clock with daylight saving would have a gap and a repeated hour. Before this rule InfDB series were an hour off.
+**Why.** Metering in Germany counts this way, and a day always has 96 quarter hours. A clock with daylight saving would have a gap and a repeated hour. Before this rule InfDB series were an hour off. BDEW standard load profiles are defined in legal time, so the `load` simulator looks them up an hour earlier on the clock in summer.
 
 ### D7: Results are files; the core copies them into the database while they grow
 
 **Decision.** Each process sends its results to the core, which writes one CSV per process and merges them into Parquet. If a results database is configured, a thread of the core follows the CSV files and sends new rows every two seconds.
 
-**Why.** The database can be slow or absent without harm to the run, and simulators need no access to it. After a lost connection nobody can tell whether the last rows arrived, so a run's rows are then sent again from the start. No cost was measurable with 1000 homes.
+**Why.** The database can be slow or absent without harm to the run, and simulators need no access to it. After a lost connection nobody can tell whether the last rows arrived, so a run's rows are then sent again from the start. No cost was measurable with 1000 homes. The end of a run waits for the database only while it makes progress. The connection holds a lock on the run, because an export beside it would double rows, and the status is written after the last row.
 
 **Rejected.** Simulators that write to the database themselves, which ties every run and every machine to it. Export only after the run, which shows nothing while it is going.
 

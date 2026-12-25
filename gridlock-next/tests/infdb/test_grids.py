@@ -3,7 +3,13 @@ import logging
 
 import pytest
 
-from gridlock.infdb import GridQuery, InfdbError, fetch_grids, list_grids
+from gridlock.infdb import (
+    GridQuery,
+    InfdbError,
+    annual_electricity,
+    fetch_grids,
+    list_grids,
+)
 
 
 def net_name(grid):
@@ -50,6 +56,69 @@ def test_unpinned_query_never_reuses_an_outdated_version(database, tmp_path, off
     offline()
     with pytest.raises(InfdbError, match="server is down"):
         fetch_grids([GridQuery(80331, 1, 1)], tmp_path)
+
+
+def generate_again(database):
+    """Delete a grid and generate it anew under its old version, as pylovo can."""
+    database.execute(
+        "CREATE TEMP TABLE kept AS SELECT * FROM pylovo.buildings_result"
+        " WHERE grid_result_id = 2;"
+        "UPDATE kept SET grid_result_id = 20, households = 5 * households;"
+        "DELETE FROM pylovo.buildings_result WHERE grid_result_id = 2;"
+        "DELETE FROM pylovo.grid_result WHERE grid_result_id = 2;"
+        "INSERT INTO pylovo.grid_result (grid_result_id, version_id, plz, kcid, bcid,"
+        """ grid) VALUES (20, '10', 80331, 1, 1, '{"_class": "pandapowerNet","""
+        """ "_object": {"name": "net 20"}}');"""
+        "INSERT INTO pylovo.buildings_result SELECT * FROM kept"
+    )
+
+
+def test_a_grid_generated_again_under_its_version_is_fetched_again(
+    database, loads, tmp_path, offline
+):
+    query, pinned = GridQuery(80331, 1, 1), GridQuery(80331, 1, 1, "10")
+    (old,) = fetch_grids([query], tmp_path)
+    before = annual_electricity(old, loads, tmp_path)
+    generate_again(database)
+    # A pinned version is never compared with the database.
+    assert fetch_grids([pinned], tmp_path) == [old]
+    (new,) = fetch_grids([query], tmp_path)
+    assert net_name(new) == "net 20"
+    after = annual_electricity(new, loads, tmp_path)
+    assert after[0] == pytest.approx(5 * before[0])
+    offline()
+    assert fetch_grids([pinned], tmp_path) == [new]
+
+
+def test_one_run_never_mixes_two_generations(database, tmp_path):
+    whole, pinned = GridQuery(80331, version="10"), GridQuery(80331, 1, 1, "10")
+    fetch_grids([whole], tmp_path)
+    generate_again(database)
+    grids = fetch_grids([pinned, GridQuery(80331, 1, 1)], tmp_path)
+    assert [net_name(grid) for grid in grids] == ["net 20", "net 20"]
+    assert grids[0].stamp == grids[1].stamp
+    # The other grid may be of either generation, which only the database can tell.
+    database.execute(
+        "UPDATE pylovo.grid_result SET grid_result_id = 30 WHERE grid_result_id = 3"
+    )
+    assert [grid.stamp.split()[0] for grid in fetch_grids([whole], tmp_path)] == [
+        "20",
+        "30",
+    ]
+
+
+def test_databases_behind_one_address_are_told_apart(database, tmp_path):
+    query = GridQuery(80331, 1, 1)
+    (first,) = fetch_grids([query], tmp_path)
+    # The other one counts its grids from 1 as well, but was generated at another time.
+    database.execute(
+        "UPDATE pylovo.version SET created_at = '2026-02-02' WHERE version_id = '10';"
+        """UPDATE pylovo.grid_result SET grid = '{"_class": "pandapowerNet","""
+        """ "_object": {"name": "other"}}' WHERE grid_result_id = 2"""
+    )
+    (second,) = fetch_grids([query], tmp_path)
+    assert net_name(second) == "other"
+    assert first.stamp != second.stamp
 
 
 def test_other_database_has_its_own_cache(database, tmp_path, offline, monkeypatch):

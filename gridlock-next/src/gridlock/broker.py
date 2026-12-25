@@ -24,7 +24,10 @@ def broker(federates: int, port: int, everywhere: bool) -> Iterator[None]:
     handle = h.helicsCreateBroker("zmq", "", options)
     try:
         if not h.helicsBrokerIsConnected(handle):
-            raise RunError(f"the HELICS broker did not start on port {port}")
+            raise RunError(
+                f"the HELICS broker did not start on ports {port} and {port + 1}; "
+                "another program may have taken one of them"
+            )
         yield
     finally:
         h.helicsBrokerDisconnect(handle)

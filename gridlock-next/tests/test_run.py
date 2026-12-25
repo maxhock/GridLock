@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -16,6 +17,8 @@ from toys import SIMULATORS, battery, ems, grid, home, net
 import gridlock.cli
 from gridlock.environments import child_environment, python_in, sync
 from gridlock.errors import RunError
+from gridlock.results import create_run_dir
+from gridlock.runner import _TRACEBACK, _Child
 
 
 @pytest.fixture
@@ -216,6 +219,83 @@ def test_two_runs_at_once(workshop):
         )
     assert codes == [0, 0]
     assert len(list((workshop.folder / "runs").iterdir())) == 2
+
+
+def test_the_name_of_a_run_is_unique_in_every_directory(tmp_path):
+    # They share a results database, and often start in the same second.
+    names = {create_run_dir(tmp_path / str(i), "toy").name for i in range(20)}
+    assert len(names) == 20
+
+
+def test_a_run_goes_on_when_nobody_reads_its_output(workshop):
+    path = workshop.write(grid(home(placement=1)))
+    runs = workshop.folder / "runs"
+    process = subprocess.Popen(
+        [*toy_command(workshop), "run", str(path), "--runs-dir", str(runs)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert process.stdout.readline().startswith(b"Preparing")
+    process.stdout.close()
+    assert process.stderr.read() == b""
+    assert process.wait(timeout=20) == 0
+    record = json.loads((the_run(workshop) / "run.json").read_text())
+    assert record["status"] == "completed"
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+def test_a_full_disk_is_an_error_but_does_not_stop_a_run(workshop):
+    path = workshop.write(grid(home(placement=1)))
+    runs = str(workshop.folder / "runs")
+
+    def code(*arguments):
+        with open("/dev/full", "w") as full:
+            command = [*toy_command(workshop), *arguments]
+            return subprocess.run(command, stdout=full, check=False).returncode
+
+    assert code("run", str(path), "--runs-dir", runs) == 0
+    assert code("summary", str(the_run(workshop))) == 1
+
+
+def test_a_run_needs_no_output_at_all(workshop):
+    path = workshop.write(grid(home(placement=1)))
+    runs = str(workshop.folder / "runs")
+    command = [*toy_command(workshop), "run", str(path), "--runs-dir", runs]
+    closed = ["sh", "-c", 'exec "$@" >&-', "sh", *command]
+    assert subprocess.run(closed, check=False).returncode == 0
+
+
+def test_a_port_that_is_taken_is_the_cause_of_a_failure(tmp_path):
+    def child(name, log):
+        (tmp_path / name).write_text(log)
+        return _Child(name, "sim1", None, tmp_path / name)
+
+    lost = f"{_TRACEBACK}\nhelics.capi.HelicsException: [-5] lost\n"
+    taken = "Unable to bind zmq pull socket giving up tcp://10.77.0.2:24102\n"
+    assert not child("a", lost).is_cause()
+    assert child("b", taken + lost).is_cause()
+
+
+def test_check_prepares_every_environment_of_the_experiment(
+    workshop, gridlock_command, monkeypatch
+):
+    synced = set()
+
+    def python_for(manifest):
+        synced.add(manifest.type)
+        return workshop.python_for(manifest)
+
+    monkeypatch.setattr(gridlock.cli, "Environments", lambda: python_for)
+    path = workshop.write(grid(home(battery(), placement=1)))
+    assert gridlock_command("plan", path) == 0
+    assert synced == {"toy-grid"}
+    assert gridlock_command("check", path) == 0
+    assert synced == {"toy-grid", "toy-home", "toy-battery"}
+    synced.clear()
+    section = {"via": "ssh", "hosts": ["sim1"]}
+    path = workshop.write(grid(home(placement=1)), machines=section)
+    assert gridlock_command("check", path) == 0
+    assert synced == {"toy-grid"}  # the rest is installed on the host
 
 
 def test_a_bad_experiment_leaves_nothing_behind(workshop, gridlock_command, capsys):

@@ -1,3 +1,7 @@
+# gridlock-next/ is a project of its own with other settings for the same tools;
+# .github/workflows/next.yml checks it.
+exclude: ^gridlock-next/
+
 repos:
   - repo: https://github.com/pre-commit/mirrors-mypy
     rev: v1.17.0

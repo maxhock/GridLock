@@ -25,6 +25,7 @@ The cells charge with at most 1 C, so `power` can be about 1.1 times `capacity` 
 
 - `p_w` is what the battery really draws (positive = charging); `q_var` is 0.
 - `state` announces the power limits SimSES yields for exactly this step, so a set point within them is achieved.
+  The rated powers beside them hold for later steps, when the stored energy may be another.
   Its efficiencies are those at rated power and medium charge, converter and cells together: the worst case, since the cells lose less below rated power.
 - Recorded at the end of each step: `soc`, `energy_wh`, `loss_w` (converter and cells).
 - Without a wired `setpoint_w` the battery idles.

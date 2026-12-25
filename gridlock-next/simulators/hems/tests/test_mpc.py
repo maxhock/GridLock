@@ -11,6 +11,8 @@ def storage(energy_wh=0.0, **changes):
         "max_energy_wh": 5000.0,
         "max_charge_w": 3000.0,
         "max_discharge_w": 3000.0,
+        "rated_charge_w": 3000.0,
+        "rated_discharge_w": 3000.0,
         "charge_efficiency": 0.9,
         "discharge_efficiency": 0.9,
     }
@@ -77,7 +79,10 @@ def test_equally_cheap_plans_use_stored_energy_first():
 def test_schedule_is_physical_for_any_prices(price_shift, export_price):
     rng = np.random.default_rng(1)
     step_h = 0.25
-    storages = [storage(300.0, min_energy_wh=250.0), storage(4000.0, max_charge_w=700)]
+    storages = [
+        storage(300.0, min_energy_wh=250.0, max_discharge_w=180.0),
+        storage(4000.0, max_charge_w=500.0, rated_charge_w=700.0),
+    ]
     for _ in range(10):
         net_load = rng.normal(0, 2500, 48)
         prices = rng.uniform(0.1, 0.4, 48) + price_shift
@@ -89,8 +94,10 @@ def test_schedule_is_physical_for_any_prices(price_shift, export_price):
         for unit, charge, discharge in zip(
             storages, plan.charge_w, plan.discharge_w, strict=True
         ):
-            assert charge.min() > -1e-3 and charge.max() < unit.max_charge_w + 1e-3
-            assert discharge.max() < unit.max_discharge_w + 1e-3
+            assert charge.min() > -1e-3 and charge.max() < unit.rated_charge_w + 1e-3
+            assert discharge.max() < unit.rated_discharge_w + 1e-3
+            assert charge[0] < unit.max_charge_w + 1e-3
+            assert discharge[0] < unit.max_discharge_w + 1e-3
             gain = unit.charge_efficiency * charge
             energy = unit.energy_wh + step_h * np.cumsum(
                 gain - discharge / unit.discharge_efficiency
@@ -119,6 +126,28 @@ def test_import_limit_is_prepared_for():
     assert free.grid_w.max() == pytest.approx(4000)
     assert limited.grid_w.max() == pytest.approx(2000)
     assert limited.charge_w.sum() * 0.81 == pytest.approx(2000)
+
+
+@pytest.mark.parametrize("max_import_w", [None, 2000.0])
+def test_the_present_power_limit_counts_for_the_first_step_only(max_import_w):
+    # Empty: nothing can be discharged now, but in hour 2 what hour 1 has stored.
+    empty = storage(0.0, max_discharge_w=0.0)
+    net_load = np.array([1000.0, 0.0, 4000.0])
+    prices = np.array([0.9, 0.1, 0.9])
+    plan = optimise(net_load, [empty], prices, 0.0, 1.0, max_import_w)
+
+    assert plan.discharge_w[0, 0] == pytest.approx(0, abs=1e-6)
+    assert plan.discharge_w[0, 2] > 1500
+
+
+def test_a_full_storage_plans_to_charge_again_below_an_import_limit():
+    # The limit must leave room for a power that a full storage cannot take right now.
+    full = storage(5000.0, max_charge_w=0.0)
+    prices = np.array([0.9, 0.1, 0.9])
+    plan = optimise(np.array([3000.0, 0, 3000]), [full], prices, 0.0, 1.0, 9999.0)
+
+    assert plan.discharge_w[0, 0] == pytest.approx(3000)
+    assert plan.charge_w[0, 1] == pytest.approx(3000)
 
 
 def test_import_limit_holds_at_negative_prices():

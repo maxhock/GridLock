@@ -1,7 +1,8 @@
 """Simulators as the core sees them: the folder's `simulator.yaml`, nothing else."""
 
 import json
-from collections.abc import Mapping
+import os
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -43,8 +44,9 @@ _KIND_KEYS: dict[str, set[str]] = {
 _DEVICE_FLAGS = ("accepts_children", "observable", "controllable", "reads_voltage")
 _MANIFEST_KEYS = {
     *("type", "summary", "engine", "role", "model", "prepare", "config"),
-    *("one_of", "requires", *_DEVICE_FLAGS),
+    *("one_of", "requires", "when", "order", *_DEVICE_FLAGS),
 }
+_ORDERED_KINDS = ("quantity", "number", "integer")
 
 
 @dataclass(frozen=True)
@@ -144,6 +146,16 @@ class Field:
 
 
 @dataclass(frozen=True)
+class Condition:
+    """What a config key, or one value of a choice, asks of the other keys."""
+
+    requires: tuple[str, ...] = ()
+    one_of: tuple[tuple[str, ...], ...] = ()
+    one_step: bool = False
+    """A controller that looks at the current step only, whatever its horizon says."""
+
+
+@dataclass(frozen=True)
 class Manifest:
     """A simulator type."""
 
@@ -161,6 +173,16 @@ class Manifest:
     reads_voltage: bool = False
     one_of: tuple[tuple[str, ...], ...] = ()
     requires: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    when: Mapping[str, Mapping[str, Condition]] = field(default_factory=dict)
+    order: tuple[tuple[str, ...], ...] = ()
+
+    def chosen(self, config: Mapping[str, Any]) -> dict[str, Condition]:
+        """Return the conditions of the choices made in a config, defaults included."""
+        return {
+            f"{key} '{config[key]}'": by_choice[config[key]]
+            for key, by_choice in self.when.items()
+            if config[key] in by_choice
+        }
 
     @property
     def horizon_field(self) -> str | None:
@@ -180,10 +202,19 @@ def existing_file(value: object, data: Path) -> Path:
     """Resolve a path given in an experiment against its data directory."""
     if not isinstance(value, str):
         raise ValueError(f"'{value}' is not a file name")
-    path = (data / value).resolve()
-    if not path.is_file():
+    path = data / value
+    # Unlike Path.is_file and resolve, this answers for a name no file system accepts.
+    if not os.path.isfile(path):
         raise ValueError(f"file {path} does not exist")
-    return path
+    return path.resolve()
+
+
+def existing_folder(value: object, base: Path) -> Path:
+    """Resolve the path of a directory given in an experiment."""
+    path = base / str(value)
+    if not os.path.isdir(path):
+        raise ValueError(f"directory {path} does not exist")
+    return path.resolve()
 
 
 def load_manifests(simulators: Path) -> dict[str, Manifest]:
@@ -230,7 +261,13 @@ def _read_manifest(path: Path) -> Manifest:
             fields[key] = _read_field(spec)
         except (ValueError, TypeError, pint.PintError) as error:
             problems.add(where, f"config.{key}: {error}")
+    when: dict[str, dict[str, Condition]] = {}
+    try:
+        when = _read_when(raw.get("when") or {}, fields)
+    except (AttributeError, TypeError, ValueError) as error:
+        problems.add(where, f"when: {error}")
     _check_fields(where, raw, fields, problems)
+    _check_order(where, raw.get("order") or (), fields, problems)
     problems.raise_if_any()
     return Manifest(
         type=raw["type"],
@@ -244,7 +281,65 @@ def _read_manifest(path: Path) -> Manifest:
         **{flag: raw.get(flag, False) for flag in _DEVICE_FLAGS},
         one_of=tuple(tuple(group) for group in raw.get("one_of") or ()),
         requires={k: tuple(v) for k, v in (raw.get("requires") or {}).items()},
+        when=when,
+        order=tuple(tuple(keys) for keys in raw.get("order") or ()),
     )
+
+
+def _read_when(
+    raw: Mapping[str, Any], fields: Mapping[str, Field]
+) -> dict[str, dict[str, Condition]]:
+    """Read `{key: {choice: {requires, one_of, one_step}}}`."""
+    result: dict[str, dict[str, Condition]] = {}
+    for key, by_choice in raw.items():
+        choices = fields[key].choices if key in fields else ()
+        unknown = [str(choice) for choice in by_choice if choice not in choices]
+        if unknown:
+            raise ValueError(f"{key}: has no choice {', '.join(unknown)}")
+        result[key] = {
+            choice: _read_condition(f"{key}.{choice}", rules, fields)
+            for choice, rules in by_choice.items()
+        }
+    return result
+
+
+def _read_condition(
+    where: str, raw: Mapping[str, Any], fields: Mapping[str, Field]
+) -> Condition:
+    if raw.keys() - {"requires", "one_of", "one_step"}:
+        raise ValueError(f"{where}: takes requires, one_of and one_step")
+    condition = Condition(
+        requires=tuple(raw.get("requires", ())),
+        one_of=tuple(tuple(group) for group in raw.get("one_of", ())),
+        one_step=raw.get("one_step", False),
+    )
+    named = {*condition.requires, *(k for group in condition.one_of for k in group)}
+    if unknown := sorted(named - fields.keys()):
+        raise ValueError(f"{where}: names unknown key(s) {', '.join(unknown)}")
+    if condition.one_step and "horizon" not in {f.kind for f in fields.values()}:
+        raise ValueError(f"{where}: 'one_step' needs a field of kind 'horizon'")
+    return condition
+
+
+def _check_order(
+    where: str,
+    order: Sequence[Sequence[str]],
+    fields: Mapping[str, Field],
+    problems: Problems,
+) -> None:
+    for keys in order:
+        found = [fields[key] for key in keys if key in fields]
+        comparable = (
+            len(found) == len(keys)
+            and all(f.kind in _ORDERED_KINDS and not f.infdb for f in found)
+            and len({f.unit for f in found}) == 1
+        )
+        if not comparable:
+            problems.add(
+                where,
+                f"'order' needs number fields with the same unit and without 'infdb', "
+                f"not {', '.join(keys)}",
+            )
 
 
 def _check_fields(

@@ -7,13 +7,20 @@ from typing import Any, Self
 
 @dataclass(frozen=True)
 class Storage:
-    """A storage as described by its `state` message."""
+    """A storage as described by its `state` message.
+
+    `max_charge_w` and `max_discharge_w` hold for the current step only: they are 0 when
+    the storage is full or empty now. What it can do later is bounded by the rated power
+    and by the energy it will hold then.
+    """
 
     energy_wh: float
     min_energy_wh: float
     max_energy_wh: float
     max_charge_w: float
     max_discharge_w: float
+    rated_charge_w: float
+    rated_discharge_w: float
     charge_efficiency: float
     discharge_efficiency: float
 

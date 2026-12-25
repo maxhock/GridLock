@@ -18,12 +18,13 @@ It is compiled once per process and shape; each home only changes the numbers. T
 | `max_import` | power the home should not exceed, `mpc` only |
 
 `mpc` needs exactly one of the two import prices. `self_consumption` ignores prices and `max_import`, so both strategies can be compared by changing one key.
-It uses only the current step but still receives forecasts for the whole `horizon`; set `horizon` to one step if the series do not reach further.
+It uses only the current step, so `horizon` does not count and the series need not reach past the end of the run.
 
 ## mpc
 
 In every step the controller minimises import cost minus export revenue over the horizon and applies the first step.
 The uncontrolled load is the sum of all forecasts. The storages follow their energy balance with charge and discharge efficiency, and stay inside their power and energy limits.
+In the first step a storage can do what its `state` announces for it; in the later ones its rated power, as far as the planned energy allows. So an empty battery is charged in time for a peak.
 
 - **Energy left at the end** is worth its discharge efficiency times the average import price of the horizon (never less than zero). A rule such as "end as full as you started" would block the use of a battery before a dark day.
 - **Equally cheap plans** are separated by weights of 0.0001 EUR/kWh: little cycling, little exchange with the grid, and that rather now than later. At a constant price this makes `mpc` behave exactly like `self_consumption`.

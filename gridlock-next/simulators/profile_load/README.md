@@ -21,10 +21,11 @@ For households prefer `h25`, or `h0_dyn` for the 1999 profile; plain `h0` lacks 
 `p25` and `s25` are the grid draw of homes that already have PV, or PV and a battery: do not add those as children.
 
 Each calendar year is normalised to `annual_energy`, because the published profiles miss it by up to a percent depending on the weekdays.
+They are defined in legal time, while the run's clock is UTC+1 all year. During daylight saving a profile is therefore looked up an hour ahead: what is due at 19:00 legal time happens at 18:00 on the clock. A year on the clock still uses exactly `annual_energy`.
 The profiles have 15-minute values; longer steps take the mean, shorter ones repeat it.
 
 ## Limits
 
 - Standard profiles describe the mean of many customers. A single home on one is far too smooth; use `profile` for peaks.
 - Only nationwide holidays count, not those of single federal states.
-- BDEW profiles are defined in legal time, but the run's clock is used as it is. On a UTC+1 clock (the default of `pv`) the summer load therefore comes one hour late.
+- A `profile` series is replayed on the run's clock as it is. Shift one that was recorded in legal time before.

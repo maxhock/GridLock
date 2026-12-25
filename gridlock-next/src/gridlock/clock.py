@@ -23,6 +23,14 @@ class Clock:
         """Return the start of interval `step`."""
         return self.start + timedelta(seconds=step * self.step_s)
 
+    def rows(self, forecast_steps: int) -> int:
+        """Return how many steps a series covers so that the last one sees ahead.
+
+        A forecast begins with the current step, so one of a single step needs
+        nothing beyond the run.
+        """
+        return self.steps + max(forecast_steps - 1, 0)
+
     def whole_steps(self, seconds: float) -> int:
         """Return how many steps a duration has, refusing a fraction."""
         steps = round(seconds / self.step_s)

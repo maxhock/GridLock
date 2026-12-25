@@ -46,7 +46,7 @@ class Dwelling(Model):
         super().__init__(context)
         config, clock = context.config, context.clock
         self._window = max(context.forecast_steps, 1)
-        duration = timedelta(seconds=(clock.steps + self._window - 1) * clock.step_s)
+        duration = timedelta(seconds=context.series_steps * clock.step_s)
         warm_up = timedelta(seconds=config["initialization"])
         _check_times(context.name, clock, max(duration, warm_up))
         weather = Path(config["weather"] or DEFAULT_WEATHER)

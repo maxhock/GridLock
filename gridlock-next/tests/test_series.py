@@ -46,7 +46,7 @@ def test_values_are_weighted_by_how_long_they_hold(tmp_path):
 def test_only_the_window_of_the_run_is_used(tmp_path):
     rows = "".join(f"2023-01-01T{h:02}:00:00,{h}\n" for h in range(24))
     clock = Clock(datetime(2023, 1, 1, 5), 3600, 2)
-    table = align(tmp_path, "time,p\n" + rows, clock, forecast=2)
+    table = align(tmp_path, "time,p\n" + rows, clock, forecast=3)
     assert list(table["p"]) == [5, 6, 7, 8]
 
 
@@ -62,11 +62,19 @@ def test_missing_coverage_names_both_windows(tmp_path):
     with pytest.raises(
         ValueError,
         match="covers 2023-01-01T00:00:00 to 2023-01-01T02:00:00, but the run needs "
-        "2023-01-01T00:00:00 to 2023-01-01T04:00:00 including 1 forecast steps",
+        "2023-01-01T00:00:00 to 2023-01-01T04:00:00, "
+        r"1 step\(s\) past its end for the forecast",
     ):
-        align(tmp_path, text, forecast=1)
+        align(tmp_path, text, forecast=2)
     with pytest.raises(ValueError, match="covers 2023-01-01T00:15:00"):
         align(tmp_path, "time,p\n900,1\n36000,2\n")
+
+
+def test_a_forecast_of_the_current_step_needs_nothing_beyond_the_run(tmp_path):
+    text = "time,p\n0,1\n3600,2\n7200,3\n"
+    assert list(align(tmp_path, text, forecast=1)["p"]) == [1, 2, 3]
+    with pytest.raises(ValueError, match="1 step"):
+        align(tmp_path, text, forecast=2)
 
 
 @pytest.mark.parametrize(

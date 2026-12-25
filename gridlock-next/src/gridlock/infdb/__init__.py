@@ -3,7 +3,9 @@
 Every function takes a cache directory. A cached result is reused without a
 connection as soon as the pylovo version is known, i.e. for a query that pins it
 and for everything looked up from an :class:`InfdbGrid`. A query without a version
-always asks the database which version is the newest.
+always asks the database which version is the newest, and downloads a grid again that
+was generated anew under the same version. A pinned version is never compared with
+the database.
 
 Reuse is logged with the date of the download, because InfDB does not version
 everything: a manual load edit in pylovo, a new consumer category value or another

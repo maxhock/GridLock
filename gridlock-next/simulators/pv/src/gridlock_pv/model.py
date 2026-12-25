@@ -45,7 +45,7 @@ class PvSystem(Model):
 def _weather(context: Context) -> Weather:
     """Return the checked weather of the run with its clock turned into UTC."""
     clock = context.clock
-    steps = clock.steps + context.forecast_steps
+    steps = context.series_steps
     columns = {
         name: tuple(values[:steps])
         for name, values in context.series["weather"].items()
@@ -61,8 +61,10 @@ def _weather(context: Context) -> Weather:
                     "offset of a pyranometer)"
                 )
     middle = clock.start + timedelta(seconds=clock.step_s / 2)
+    full_hour = clock.start.replace(minute=0, second=0, microsecond=0)
     return Weather(
         first_middle=pd.Timestamp(middle - _utc_offset(context), tz="UTC"),
+        into_hour_s=(clock.start - full_hour).total_seconds(),
         step_s=clock.step_s,
         temp_air_c=columns["temp_air_c"],
         ghi_w_m2=columns["ghi_w_m2"],
@@ -79,7 +81,7 @@ def _utc_offset(context: Context) -> timedelta:
         raise ValueError(f"{context.name}: unknown timezone '{name}'") from error
     offsets = {
         clock.time(step).replace(tzinfo=zone).utcoffset()
-        for step in range(clock.steps + context.forecast_steps)
+        for step in range(context.series_steps)
     }
     if len(offsets) > 1:
         # The run's clock ticks evenly; a daylight-saving clock does not.

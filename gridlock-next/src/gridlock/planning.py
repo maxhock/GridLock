@@ -287,7 +287,7 @@ def _fetch_series(
         loads = {
             m.driven_load: grid.net.loads[m.driven_load].as_infdb() for m, _ in users
         }
-        window = Window(clock.start, clock.time(clock.steps + forecast_steps))
+        window = Window(clock.start, clock.time(clock.rows(forecast_steps)))
         try:
             demand = fetch_demand(grid.source.infdb, loads, name, window, cache_dir)
         except InfdbError as error:

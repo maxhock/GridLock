@@ -48,7 +48,7 @@ def annual_electricity(
     keys = load_keys(grid, loads)
     name = files.digest(
         *settings.identity,
-        *(grid.version, grid.name),
+        *(grid.version, grid.name, grid.stamp),
         sorted((index, key.vertex, key.category) for index, key in keys.items()),
         household_wh,
     )

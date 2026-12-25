@@ -7,7 +7,7 @@ This file is the contract between the parts. Code that disagrees with it is a bu
 ## Parts
 
 ```
-experiments/*.yaml ──► gridlock (core) ──► runs/<name>_<timestamp>/ ──► one OS process per simulator
+experiments/*.yaml ──► gridlock (core) ──► runs/<name>_<time>_<random>/ ──► one OS process per simulator
                         plan, fetch, wire      spec/*.json, nets/, series/     each in its own uv environment
 ```
 
@@ -70,6 +70,7 @@ Every node placed on a load drives one load. Key = `<instance path>/<port>`; fed
 | controller | `<child id>/setpoint_w` per controlled device | `<child id>/state` (waited) for every observable device in the site including the site itself, whose id is `site` |
 
 A controller must be a child of a site. It observes every observable sibling and the site, and controls the siblings listed in the config field of kind `siblings`.
+The devices beside it cannot have children, which it would not see.
 
 ### `state` messages (json)
 
@@ -78,10 +79,13 @@ Published from `begin_step`, so they never depend on a set point.
 ```json
 {"kind": "forecast", "forecast_w": [430.0, 410.0]}
 {"kind": "storage", "energy_wh": 2500.0, "min_energy_wh": 500.0, "max_energy_wh": 5000.0,
- "max_charge_w": 5000.0, "max_discharge_w": 5000.0, "charge_efficiency": 0.95, "discharge_efficiency": 0.95}
+ "max_charge_w": 5000.0, "max_discharge_w": 1200.0, "rated_charge_w": 5000.0, "rated_discharge_w": 5000.0,
+ "charge_efficiency": 0.95, "discharge_efficiency": 0.95}
 ```
 
 `forecast_w` has `forecast_steps` entries; entry 0 is the current step. `forecast_steps` is the longest horizon of any controller in the site, 0 without one.
+`max_charge_w` and `max_discharge_w` are what the storage can do in exactly this step, 0 when it is full or empty. `rated_*` are its limits in any later step, apart from the energy it holds then.
+A controller that plans ahead must use the rated powers from the second step on, or it never charges an empty storage.
 A storage reads `setpoint_w` > 0 as charging, clips it to what it can do, and publishes what it really does as `p_w`.
 
 ## Simulator manifest: `simulators/<dir>/simulator.yaml`
@@ -101,7 +105,16 @@ config:                             # every key an experiment may set; anything 
   capacity: {kind: quantity, unit: Wh, required: true, min: 0, help: energy from empty to full}
 one_of: [[profile, standard_profile]]   # optional: exactly one key of each group must be set
 requires: {standard_profile: [annual_energy]}   # optional: setting a key demands others
+when:                               # optional: rules for one value of a `choice` field, default included
+  strategy:
+    mpc:
+      requires: [export_price_eur_per_kwh]
+      one_of: [[tariff, import_price_eur_per_kwh]]
+    self_consumption: {one_step: true}          # looks at the current step only: the horizon is 1 step
+order: [[min_soc, initial_soc, max_soc]]        # optional: values, defaults included, must not decrease
 ```
+
+`one_step` needs a field of kind `horizon`. `order` takes numeric fields of the same unit and skips unset ones.
 
 Config field kinds. Every field may have `required`, `default` and `help`. An unset optional field without default is passed as `null`.
 
@@ -119,7 +132,7 @@ Config field kinds. Every field may have `required`, `default` and `help`. An un
 
 ### Series
 
-The core turns every CSV into a table with exactly one row per step (`steps + forecast_steps` rows) in `runs/.../series/`, so a simulator never resamples.
+The core turns every CSV into a table with exactly one row per step (`steps + max(forecast_steps - 1, 0)` rows, since a forecast begins with the current step; `context.series_steps` in the SDK) in `runs/.../series/`, so a simulator never resamples.
 The CSV has a `time` column (ISO 8601, or numbers = seconds after the start of the run). A value holds from its timestamp until the next one, the last for the length of the preceding interval.
 A step's value is the time-weighted mean over the step. A CSV that does not cover the run plus the forecast is an error naming both windows.
 `align: start` shifts the first timestamp onto the start of the run.
@@ -127,6 +140,7 @@ A step's value is the time-weighted mean over the step. A CSV that does not cove
 ### InfDB
 
 InfDB is a PostgreSQL database, read only by the core (`src/gridlock/infdb/`), before the run, and cached under `cache/infdb/`.
+Beside each cached net lies its stamp (`grid_result_id` and the version's `created_at`). A query without `version` downloads the net again when the stamp differs; a pinned version is not checked.
 
 ```python
 fetch_grids(queries: Sequence[GridQuery], cache: Path) -> list[InfdbGrid]            # pylovo grids of a postcode
@@ -155,6 +169,7 @@ response: {"nets": {"mv/lv": {"buses": 30, "slacks": [{"bus": 0, "vn_kv": 20.0}]
 ```
 
 `prepare` writes the net the model will load. The model receives its path as config key `net`.
+`prepare` prints `INFO preparing <net id>` before each net. The core shows every line that begins with `WARNING `, with the source of that net.
 `attributes` carries every extra scalar column of the load table; InfDB demand lookup needs them.
 The core refuses a nested net without exactly one slack, or whose slack `vn_kv` differs from the parent load bus (relative tolerance 1e-6).
 
@@ -231,7 +246,7 @@ Run directory: `experiment.yaml` (verbatim copy), `run.json` (status, git commit
 - The id `site` is reserved inside a site. Grid manifests cannot define `file`, `network`, `infdb`, `folder` or `net`.
 - `placement: files` (grids only) puts the net `load_<i>.json|.xlsx` on load `i`, from `config.folder` or the folder named like the parent's file.
 - `placement: fill` with no free load left is an error; loads nobody claims stay at 0 W and are listed by `gridlock plan`.
-- A bad experiment leaves no run directory. A failed run keeps its own, with the error in `run.json`.
+- A bad experiment leaves no run directory. What only a model can judge, such as a battery's power against its cells, fails when the run starts. A failed run keeps its own, with the error in `run.json`.
 - Exit codes: 0 completed, 1 failed run, 2 bad experiment, 130 interrupted.
 
 ## Failure

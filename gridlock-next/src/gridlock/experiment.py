@@ -13,10 +13,17 @@ from typing import Any
 from gridlock.clock import Clock, read_clock
 from gridlock.errors import Problems
 from gridlock.machines.config import MachinesConfig, read_machines
-from gridlock.manifests import SOURCE_KEYS, Field, Manifest, existing_file
+from gridlock.manifests import (
+    SOURCE_KEYS,
+    Condition,
+    Field,
+    Manifest,
+    existing_file,
+    existing_folder,
+)
 from gridlock.series import InfdbSeries, SeriesSource, align_series, parse_series
 from gridlock.strict_yaml import read_yaml
-from gridlock.units import is_number, parse_quantity
+from gridlock.units import is_number, parse_duration, parse_quantity
 
 FILL = "fill"
 FILES = "files"
@@ -133,9 +140,10 @@ def load_experiment(
     convergence = _read_convergence(raw.get("convergence", {}), problems)
     data = default_data
     if "data" in raw:
-        data = (path.parent / str(raw["data"])).resolve()
-        if not data.is_dir():
-            problems.add("data", f"directory {data} does not exist")
+        try:
+            data = existing_folder(raw["data"], path.parent)
+        except ValueError as error:
+            problems.add("data", error)
     # Without a clock the rest can still be checked, except for what needs times.
     reader = _TreeReader(manifests, clock, data, problems)
     root = reader.read(raw.get("federation"), None, 0)
@@ -303,29 +311,71 @@ class _TreeReader:
         for key in sorted(map(str, given.keys() - fields.keys())):
             known = ", ".join([*SOURCE_KEYS] * (node.role == "grid") + [*fields])
             self._problems.add(node.path, f"config.{key}: unknown key; known: {known}")
-        for key, spec in fields.items():
-            if spec.kind != "series":
-                node.config[key] = None
+        horizon = node.manifest.horizon_field
+        for key in fields:
+            if key != horizon:
+                self._read_key(node, key, given)
+        chosen = node.manifest.chosen(node.config)
+        if horizon and any(condition.one_step for condition in chosen.values()):
+            if horizon in given:
+                self._check_unused_horizon(node, given[horizon])
+            node.config[horizon] = 1
+        elif horizon:
+            self._read_key(node, horizon, given)
+        self._check_condition(node, "", Condition(one_of=node.manifest.one_of), given)
+        for key, others in node.manifest.requires.items():
             if key in given:
-                self._read_field(node, key, spec, given[key])
-            elif spec.required:
-                self._problems.add(node.path, f"config.{key}: missing")
-            elif spec.default is not None and spec.kind == "horizon":
-                self._read_field(node, key, spec, spec.default)
-            elif spec.default is not None:
-                node.config[key] = spec.default
-        for group in node.manifest.one_of:
+                self._check_condition(node, f".{key}", Condition(others), given)
+        for choice, condition in chosen.items():
+            self._check_condition(node, f".{choice}", condition, given)
+        self._check_order(node)
+
+    def _read_key(self, node: Node, key: str, given: Mapping[str, Any]) -> None:
+        spec = node.manifest.config[key]
+        if spec.kind != "series":
+            node.config[key] = None
+        if key in given:
+            self._read_field(node, key, spec, given[key])
+        elif spec.required:
+            self._problems.add(node.path, f"config.{key}: missing")
+        elif spec.default is not None and spec.kind == "horizon":
+            self._read_field(node, key, spec, spec.default)
+        elif spec.default is not None:
+            node.config[key] = spec.default
+
+    def _check_condition(
+        self, node: Node, whose: str, condition: Condition, given: Mapping[str, Any]
+    ) -> None:
+        missing = [key for key in condition.requires if key not in given]
+        if missing:
+            self._problems.add(
+                node.path, f"config{whose}: also needs {', '.join(missing)}"
+            )
+        for group in condition.one_of:
             count = sum(key in given for key in group)
             if count != 1:
-                names = ", ".join(group)
                 self._problems.add(
-                    node.path, f"config: give exactly one of {names}; {count} are given"
+                    node.path,
+                    f"config{whose}: give exactly one of {', '.join(group)}; "
+                    f"{count} are given",
                 )
-        for key, others in node.manifest.requires.items():
-            missing = [other for other in others if other not in given]
-            if key in given and missing:
+
+    def _check_unused_horizon(self, node: Node, value: object) -> None:
+        """Refuse a typing error, but not a length that does not fit the step."""
+        try:
+            parse_duration(value)
+        except ValueError as error:
+            horizon = node.manifest.horizon_field
+            self._problems.add(node.path, f"config.{horizon}: {error}")
+
+    def _check_order(self, node: Node) -> None:
+        for keys in node.manifest.order:
+            # A key without a value is optional, or its own problem is listed already.
+            known = {k: node.config[k] for k in keys if node.config[k] is not None}
+            if [*known.values()] != sorted(known.values()):
+                values = ", ".join(f"{key} {value:g}" for key, value in known.items())
                 self._problems.add(
-                    node.path, f"config.{key}: also needs {', '.join(missing)}"
+                    node.path, f"config: needs {' <= '.join(known)}, but has {values}"
                 )
 
     def _read_field(self, node: Node, key: str, spec: Field, value: object) -> None:
@@ -358,10 +408,11 @@ class _TreeReader:
             folder = given.get("folder")
             if folder is None:
                 return Source("folder", None)
-            path = (self._data / str(folder)).resolve()
-            if not path.is_dir():
-                self._problems.add(node.path, f"directory {path} does not exist")
-            return Source("folder", path)
+            try:
+                return Source("folder", existing_folder(folder, self._data))
+            except ValueError as error:
+                self._problems.add(node.path, error)
+                return None
         if "folder" in given:
             self._problems.add(
                 node.path, "config.folder: only valid with placement 'files'"
@@ -439,6 +490,15 @@ class _TreeReader:
                         f"controls '{id_}', which '{controlled[id_]}' controls already",
                     )
                 controlled.setdefault(str(id_), controller.id)
+        if controllers:
+            for device in devices.values():
+                if device.children:
+                    # Its plan would miss their power, without any sign of it.
+                    self._problems.add(
+                        device.path,
+                        "has nodes below it, which the controller "
+                        f"'{controllers[0].id}' cannot see; put them beside it",
+                    )
         horizons = [
             c.config.get(c.manifest.horizon_field) or 0
             for c in controllers
@@ -482,6 +542,10 @@ def _read_queries(value: object) -> tuple[Any, ...]:
             except ValueError:
                 raise ValueError(f"{key} '{entry[key]}' is not a number") from None
         version = entry.get("version")
+        if version is not None and type(version) not in (str, int):
+            raise ValueError(
+                f"version {version} must be in quotes, because 1.10 is read as 1.1"
+            )
         queries.append(
             GridQuery(**numbers, version=None if version is None else str(version))
         )

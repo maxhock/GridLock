@@ -14,16 +14,17 @@ class House(Model):
     """Household electricity plus a heat pump that keeps the building warm.
 
     Nothing the co-simulation sends reaches a house, so its whole trajectory follows
-    from its series. It is therefore rolled out once, past the end of the run by the
-    forecast horizon: every forecast is a window of that trajectory, exactly what
-    simulating ahead from the current state gives, without repeating the work.
+    from its series. It is therefore rolled out once, as far past the end of the run as
+    the forecast of the last step reaches: every forecast is a window of that
+    trajectory, exactly what simulating ahead from the current state gives, without
+    repeating the work.
     """
 
     def __init__(self, context: Context) -> None:
         """Build the house and simulate its trajectory."""
         super().__init__(context)
         config = context.config
-        rows = context.clock.steps + context.forecast_steps
+        rows = context.series_steps
         weather, household = (
             {name: np.asarray(column[:rows]) for name, column in table.items()}
             for table in (context.series["weather"], context.series["household"])

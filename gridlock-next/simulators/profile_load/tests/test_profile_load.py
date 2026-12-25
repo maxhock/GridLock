@@ -1,6 +1,6 @@
 import math
 import warnings
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -83,6 +83,43 @@ def test_households_peak_in_the_evening():
     assert 17 <= day.argmax() <= 20
 
 
+@pytest.mark.parametrize("profile", ["h0_dyn", "h25", "g25"])
+def test_summer_days_are_an_hour_earlier_on_the_clock(profile):
+    # Two Wednesdays around the change of 26 March: 18:00 in legal time is 18:00 on the
+    # clock in winter and 17:00 in summer.
+    def legal_day(day, offset_h):
+        start = datetime(2023, 3, day) - timedelta(hours=offset_h)
+        return unit_power(profile, start, 900.0, 96)
+
+    winter, summer = legal_day(22, 0), legal_day(29, 1)
+    assert np.corrcoef(winter, summer)[0, 1] > 0.99
+    assert np.corrcoef(winter, legal_day(29, 0))[0, 1] < 0.98
+
+
+def test_a_midsummer_evening_peaks_at_the_published_legal_time():
+    clock_time = unit_power("h25", datetime(2023, 7, 3), 900.0, 96).argmax() / 4
+    assert clock_time == 19.25 - 1
+
+
+@pytest.mark.parametrize(
+    ("day", "hours"),
+    # Legal time jumps from 02:00 to 03:00, and in October from 03:00 back to 02:00.
+    [(datetime(2023, 3, 26), [0, 1, 3, 4]), (datetime(2023, 10, 29), [1, 2, 2, 3])],
+)
+def test_a_clock_change_skips_or_repeats_an_hour(day, hours):
+    # The Sunday before has the same profile, and in October it is still summer time.
+    before = day - timedelta(days=7, hours=int(day.month == 10))
+    legal = unit_power("g25", before, 3600.0, 24)
+    assert unit_power("g25", day, 3600.0, 4) == pytest.approx(legal[hours])
+
+
+@pytest.mark.parametrize("day", [datetime(2023, 3, 26), datetime(2023, 10, 29)])
+def test_steps_across_a_clock_change_draw_what_shorter_ones_do(day):
+    coarse = unit_power("h25", day, 5400.0, 4)
+    fine = unit_power("h25", day, 300.0, 72)
+    assert coarse == pytest.approx(fine.reshape(4, -1).mean(axis=1))
+
+
 def test_loads_share_one_profile():
     args = ("h0", datetime(2023, 3, 1), 900.0, 96)
     assert unit_power(*args) is unit_power(*args)
@@ -106,8 +143,8 @@ def test_power_factor_sets_inductive_reactive_power():
 def test_a_series_is_replayed_with_its_forecast():
     series = {
         "profile": {
-            "power_w": [100.0, 200.0, 300.0, 400.0],
-            "reactive_power_var": [10.0, 20.0, 30.0, 40.0],
+            "power_w": [100.0, 200.0, 300.0],
+            "reactive_power_var": [10.0, 20.0, 30.0],
         }
     }
     clock = Clock(datetime(2023, 1, 1), 900.0, 2)

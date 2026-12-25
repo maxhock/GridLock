@@ -50,7 +50,7 @@ def _standard_power(context: Context) -> tuple[np.ndarray, np.ndarray]:
         config["standard_profile"],
         clock.start,
         clock.step_s,
-        clock.steps + context.forecast_steps,
+        context.series_steps,
     )
     active = per_wh * config["annual_energy"]
     power_factor = config["power_factor"]

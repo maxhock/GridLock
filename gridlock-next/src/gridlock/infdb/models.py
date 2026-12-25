@@ -33,6 +33,8 @@ class InfdbGrid:
     bcid: int
     version: str
     path: Path
+    stamp: str
+    """Tells this grid from one generated later under the same version and ids."""
 
     @property
     def name(self) -> str:

@@ -46,12 +46,18 @@ def clear_sky(start, steps, temp_air_c=20.0, wind_speed_m_s=1.0):
 
 
 def context(
-    weather, start=SUMMER, steps=96, forecast_steps=0, outputs=("p_w", "q_var"), **over
+    weather,
+    start=SUMMER,
+    steps=96,
+    forecast_steps=0,
+    outputs=("p_w", "q_var"),
+    step_s=STEP_S,
+    **over,
 ):
     return Context(
         name="lv/house_4/pv",
         config=DEFAULTS | over,
-        clock=Clock(start, STEP_S, steps),
+        clock=Clock(start, step_s, steps),
         forecast_steps=forecast_steps,
         series={"weather": weather},
         outputs=frozenset(outputs),
@@ -133,7 +139,7 @@ def test_the_inverter_limits_output():
 
 
 def test_forecast_starts_with_the_current_step():
-    weather = clear_sky(SUMMER, 52)
+    weather = clear_sky(SUMMER, 51)
     results = simulate(
         PvSystem,
         context(weather, steps=48, forecast_steps=4, outputs=("p_w", "q_var", "state")),

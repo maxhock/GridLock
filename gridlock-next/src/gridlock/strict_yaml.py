@@ -1,6 +1,7 @@
 """YAML without the readings of YAML 1.1 that silently change an experiment."""
 
 import re
+from collections.abc import Hashable
 from pathlib import Path
 from typing import Any
 
@@ -16,18 +17,30 @@ class _StrictLoader(yaml.SafeLoader):
     and keeps only the last of two equal keys.
     """
 
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
-        """Build a mapping, refusing a key that appears twice."""
+    def compose_mapping_node(self, anchor: Any) -> yaml.MappingNode:  # noqa: ANN401
+        """Read a mapping, refusing a key that appears twice.
+
+        Checked here because `<<: *anchor` later copies the keys of the anchor into
+        the mapping, where they may well be repeated: the mapping's own value wins.
+        """
+        node = super().compose_mapping_node(anchor)
         seen = set()
         for key_node, _ in node.value:
-            key = self.construct_object(key_node, deep=True)
+            line = key_node.start_mark.line + 1
+            merge = key_node.tag == _MERGE
+            key = "<<" if merge else self.construct_object(key_node, deep=True)
+            if not isinstance(key, Hashable):
+                raise yaml.YAMLError(
+                    f"a mapping or list cannot be a key (line {line}); "
+                    "text such as '{{name}}' needs quotes"
+                )
             if key in seen:
-                line = key_node.start_mark.line + 1
                 raise yaml.YAMLError(f"key '{key}' appears twice (line {line})")
             seen.add(key)
-        return super().construct_mapping(node, deep)
+        return node
 
 
+_MERGE = "tag:yaml.org,2002:merge"
 _INT, _FLOAT = "tag:yaml.org,2002:int", "tag:yaml.org,2002:float"
 _StrictLoader.yaml_implicit_resolvers = {
     first: [(tag, regexp) for tag, regexp in resolvers if tag not in (_INT, _FLOAT)]

@@ -100,23 +100,23 @@ def _instance(
         port: OutputPort(p["type"] == "json", p["key"], float(p.get("tolerance", 0)))
         for port, p in raw["outputs"].items()
     }
-    forecast_steps = int(raw.get("forecast_steps", 0))
     series = {}
     for field, table_path in raw.get("series", {}).items():
         if table_path not in tables:
             tables[table_path] = _read_table(run_dir / table_path)
         series[field] = tables[table_path]
-        _check_length(raw["name"], field, series[field], clock.steps + forecast_steps)
     files = {key: str(run_dir / path) for key, path in raw.get("files", {}).items()}
     context = Context(
         name=raw["name"],
         config=raw["config"] | files,
         clock=clock,
-        forecast_steps=forecast_steps,
+        forecast_steps=int(raw.get("forecast_steps", 0)),
         series=series,
         inputs=frozenset(inputs),
         outputs=frozenset(outputs),
     )
+    for field, table in series.items():
+        _check_length(context, field, table)
     return InstanceSpec(raw["name"], context, inputs, outputs)
 
 
@@ -133,10 +133,11 @@ def _read_table(path: Path) -> dict[str, list[float]]:
 
 
 def _check_length(
-    instance: str, field: str, table: Mapping[str, list[float]], needed: int
+    context: Context, field: str, table: Mapping[str, list[float]]
 ) -> None:
+    needed = context.series_steps
     short = {name: len(col) for name, col in table.items() if len(col) < needed}
     if short:
         raise ValueError(
-            f"{instance}: series '{field}' needs {needed} rows, has {short}"
+            f"{context.name}: series '{field}' needs {needed} rows, has {short}"
         )

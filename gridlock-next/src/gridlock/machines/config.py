@@ -30,6 +30,10 @@ class MachinesConfig:
     directory: str = ".gridlock"
     """Where a host keeps its files, relative to the home directory there."""
 
+    def uses_here(self) -> bool:
+        """Whether simulators run from the environments on this computer."""
+        return self.via != "ssh" or HERE in self.hosts
+
 
 def read_machines(raw: object, problems: Problems) -> MachinesConfig:
     """Read the section; without one everything runs on this computer."""
@@ -49,7 +53,7 @@ def read_machines(raw: object, problems: Problems) -> MachinesConfig:
         "hosts": _hosts,
         "address": _address,
         "ports": _ports,
-        "directory": _text,
+        "directory": _directory,
     }
     for key, read in readers.items():
         if key in raw:
@@ -70,6 +74,16 @@ def _text(value: object) -> str:
     if not isinstance(value, str) or not value or value.startswith("-"):
         raise ValueError(f"'{value}' is not a name")
     return value
+
+
+def _directory(value: object) -> str:
+    """Return a path for a command that starts in the home directory of a host."""
+    text = _text(value)
+    path = text[2:].lstrip("/") if text.startswith("~/") else text
+    if not path or path[0] in "~-" or "$" in path:
+        # Quoted on the host, a tilde or $USER would become a folder of that name.
+        raise ValueError(f"'{text}' must be a path like ~/folder or /disk/folder")
+    return path
 
 
 def _hosts(value: object) -> tuple[str, ...]:
