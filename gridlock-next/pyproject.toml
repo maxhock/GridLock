@@ -1,0 +1,43 @@
+[project]
+name = "gridlock"
+version = "0.1.0"
+description = "Co-simulation of power grids, homes and home energy management from one experiment file"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "helics==3.6.1",
+    "openpyxl==3.1.5",
+    "pandas==2.3.3",
+    "pint==0.25.2",
+    "psycopg[binary]==3.3.2",
+    "pyarrow==22.0.0",
+    "pyyaml==6.0.3",
+]
+
+[project.scripts]
+gridlock = "gridlock.cli:main"
+
+[dependency-groups]
+dev = ["mypy==1.19.1", "pandas-stubs", "pixeltable-pgserver", "pytest==8.4.2", "ruff==0.14.10", "types-PyYAML"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gridlock"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["e2e: runs real simulators (needs their environments)"]
+
+[tool.ruff]
+line-length = 88
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "D", "ANN", "SIM", "RUF"]
+ignore = ["D203", "D213", "D105", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["D", "ANN"]
